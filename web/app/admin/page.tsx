@@ -6,32 +6,37 @@ import { useAuth } from '../../lib/auth';
 import { ApiError, api, fmtTime, kobo, tokens } from '../../lib/api';
 import {
   AlertIcon,
-  BasketIcon,
-  BellIcon,
   CardIcon,
   ChartIcon,
-  CheckCircleIcon,
-  ClockIcon,
   CloseIcon,
+  OrdersIcon,
+  RegisterIcon,
   SearchIcon,
-  SparkleIcon,
+  SettingsIcon,
+  ShieldIcon,
+  TagIcon,
   UserIcon,
   WasherIcon,
 } from '../../components/icons';
 import { Badge, Empty, ErrorBox, Skeleton, Stat } from '../../components/ui';
+import { ConfirmDialog } from '../../components/confirm';
+import { CounterPanel } from '../../components/counter-panel';
+import { WashMoveDialog, WashRemoveDialog } from '../../components/wash-actions';
+import { CAPABILITIES } from '../../lib/capabilities';
 
-type Tab = 'overview' | 'floor' | 'orders' | 'customers' | 'team' | 'catalogue' | 'settings' | 'audit' | 'payments';
+type Tab = 'overview' | 'floor' | 'counter' | 'orders' | 'customers' | 'staff' | 'catalogue' | 'settings' | 'audit' | 'payments';
 
 const ADMIN_ROLES = ['owner', 'super_admin'];
 
 const TABS: { id: Tab; label: string; Icon: typeof ChartIcon; hint: string }[] = [
   { id: 'overview', label: 'Overview', Icon: ChartIcon, hint: 'The whole business at a glance.' },
   { id: 'floor', label: 'Live floor', Icon: WasherIcon, hint: 'Machines, queue, and the work in motion.' },
-  { id: 'orders', label: 'Orders', Icon: BasketIcon, hint: 'Every booking and walk-in, in one ledger.' },
+  { id: 'counter', label: 'Counter', Icon: RegisterIcon, hint: 'Create orders, sell drinks, and take payment.' },
+  { id: 'orders', label: 'Orders', Icon: OrdersIcon, hint: 'Every booking and walk-in, in one ledger.' },
   { id: 'customers', label: 'Customers', Icon: UserIcon, hint: 'Profiles, spend, and contact details.' },
-  { id: 'team', label: 'Team', Icon: ClockIcon, hint: 'Staff access and permissions.' },
-  { id: 'catalogue', label: 'Catalogue', Icon: SparkleIcon, hint: 'Services, prices, washers, and dryers.' },
-  { id: 'settings', label: 'Settings', Icon: BellIcon, hint: 'Opening hours and business rules.' },
+  { id: 'staff', label: 'Staff', Icon: ShieldIcon, hint: 'Staff accounts and operational permissions.' },
+  { id: 'catalogue', label: 'Catalogue', Icon: TagIcon, hint: 'Services, prices, washers, and dryers.' },
+  { id: 'settings', label: 'Settings', Icon: SettingsIcon, hint: 'Opening hours and business rules.' },
   { id: 'audit', label: 'Audit trail', Icon: AlertIcon, hint: 'Every sensitive action, recorded.' },
   { id: 'payments', label: 'Payments', Icon: CardIcon, hint: 'Cash, transfers, cards, and refunds.' },
 ];
@@ -78,6 +83,7 @@ export default function AdminPage() {
   const [settingsData, setSettingsData] = useState<any>(null);
   const [payments, setPayments] = useState<any[]>([]);
   const [audit, setAudit] = useState<any[]>([]);
+  const [capabilityCatalog, setCapabilityCatalog] = useState<any[]>(CAPABILITIES);
 
   const [orderQuery, setOrderQuery] = useState('');
   const [orderStatus, setOrderStatus] = useState('');
@@ -90,11 +96,16 @@ export default function AdminPage() {
   const [editingCustomer, setEditingCustomer] = useState<any>(null);
   const [editingTeam, setEditingTeam] = useState<any>(null);
   const [editingService, setEditingService] = useState<any>(null);
+  const [deletingService, setDeletingService] = useState<any>(null);
   const [editingMachine, setEditingMachine] = useState<any>(null);
+  const [deletingMachine, setDeletingMachine] = useState<any>(null);
   const [refundPayment, setRefundPayment] = useState<any>(null);
   const [machinePick, setMachinePick] = useState<Record<string, string>>({});
+  const [movingWash, setMovingWash] = useState<any>(null);
+  const [removingWash, setRemovingWash] = useState<any>(null);
 
   const allowed = Boolean(user && ADMIN_ROLES.includes(user.role || ''));
+  const canWrite = user?.role === 'super_admin';
 
   const loadTab = useCallback(async (target: Tab, query = '') => {
     const t = tokens.get();
@@ -110,8 +121,13 @@ export default function AdminPage() {
         setCustomers(
           await api.get<any[]>(`/admin/customers?limit=150${query ? `&q=${encodeURIComponent(query)}` : ''}`, t),
         );
-      } else if (target === 'team') {
-        setTeam(await api.get<any[]>('/admin/team', t));
+      } else if (target === 'staff') {
+        const [rows, catalog] = await Promise.all([
+          api.get<any[]>('/admin/team', t),
+          api.get<any[]>('/admin/capabilities', t),
+        ]);
+        setTeam(rows);
+        setCapabilityCatalog(catalog.length ? catalog : CAPABILITIES);
       } else if (target === 'catalogue') {
         const [s, m] = await Promise.all([
           api.get<any[]>('/admin/services', t),
@@ -151,22 +167,26 @@ export default function AdminPage() {
   async function perform(
     path: string,
     body: unknown,
-    method: 'post' | 'patch' | 'put' = 'post',
+    method: 'post' | 'patch' | 'put' | 'delete' = 'post',
     after?: () => Promise<void> | void,
-  ) {
+  ): Promise<any | null> {
     const t = tokens.get();
     setBusy(path);
     setError('');
     setNotice('');
     try {
-      if (method === 'post') await api.post(path, body, t);
-      else if (method === 'patch') await api.patch(path, body, t);
-      else await api.put(path, body, t);
+      let result: any = { ok: true };
+      if (method === 'post') result = await api.post(path, body, t);
+      else if (method === 'patch') result = await api.patch(path, body, t);
+      else if (method === 'put') result = await api.put(path, body, t);
+      else result = await api.del(path, t);
       setNotice('Change saved.');
       await loadTab(tab);
       if (after) await after();
+      return result ?? { ok: true };
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'That change could not be saved. Please try again.');
+      return null;
     } finally {
       setBusy('');
     }
@@ -207,7 +227,7 @@ export default function AdminPage() {
             Sign in with the store owner account to open the super admin console.
           </p>
           <Link href="/staff/login" className="btn mt-6">
-            Go to team sign in
+            Go to staff sign in
           </Link>
         </div>
       </div>
@@ -216,9 +236,9 @@ export default function AdminPage() {
 
   return (
     <div className="rise">
-      <div className="grid gap-6 lg:grid-cols-[224px_minmax(0,1fr)]">
-        <aside className="min-w-0 lg:sticky lg:top-24 lg:h-fit">
-          <div className="flex flex-wrap gap-1 rounded-2xl border border-line bg-white p-1.5 lg:flex-col">
+      <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[224px_minmax(0,1fr)] lg:items-start">
+        <aside className="sticky top-[var(--internal-nav-height)] z-30 -mx-3 min-w-0 border-b border-line/70 bg-paper/95 px-3 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:top-[calc(var(--internal-nav-height)_+_1rem)] lg:z-auto lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
+          <div className="no-scrollbar flex gap-1 overflow-x-auto rounded-2xl border border-line bg-white p-1.5 lg:flex-col lg:overflow-visible">
             {TABS.map(({ id, label, Icon }) => {
               const active = tab === id;
               return (
@@ -307,11 +327,16 @@ export default function AdminPage() {
               data={overview}
               machines={overview?.machines || []}
               busy={busy}
+              canWrite={canWrite}
               machinePick={machinePick}
               setMachinePick={setMachinePick}
               perform={perform}
               onOpenOrder={openOrder}
+              onMove={setMovingWash}
+              onRemove={setRemovingWash}
             />
+          ) : tab === 'counter' ? (
+            <CounterPanel />
           ) : tab === 'orders' ? (
             <OrdersTab
               rows={orders}
@@ -328,12 +353,14 @@ export default function AdminPage() {
               query={customerQuery}
               setQuery={setCustomerQuery}
               onSearch={() => loadTab('customers', customerQuery)}
+              canEdit={canWrite}
               onEdit={setEditingCustomer}
             />
-          ) : tab === 'team' ? (
+          ) : tab === 'staff' ? (
             <TeamTab
               rows={team}
               actorRole={user?.role || 'owner'}
+              canManage={canWrite}
               onAdd={() => setEditingTeam({ new: true })}
               onEdit={setEditingTeam}
               onToggle={(member) =>
@@ -346,10 +373,13 @@ export default function AdminPage() {
               services={services}
               machines={machines}
               busy={busy}
+              canWrite={canWrite}
               onEditService={setEditingService}
               onAddService={() => setEditingService({ new: true })}
+              onDeleteService={setDeletingService}
               onEditMachine={setEditingMachine}
               onAddMachine={() => setEditingMachine({ new: true })}
+              onDeleteMachine={setDeletingMachine}
               onMachineStatus={(machine, status) =>
                 perform(`/admin/machines/${machine.id}`, { status, reason: 'Updated from admin' }, 'patch')
               }
@@ -358,7 +388,9 @@ export default function AdminPage() {
             <SettingsTab
               data={settingsData}
               busy={busy}
+              canWrite={canWrite}
               onSave={(body) => perform('/admin/settings', body, 'put')}
+              onChangePassword={(body) => perform('/auth/change-password', body)}
             />
           ) : tab === 'audit' ? (
             <AuditTab
@@ -412,6 +444,7 @@ export default function AdminPage() {
           key={editingTeam.id || 'new'}
           member={editingTeam}
           actorRole={user?.role || 'owner'}
+          capabilities={capabilityCatalog}
           busy={busy}
           onClose={() => setEditingTeam(null)}
           onSave={async (body: any) => {
@@ -442,6 +475,34 @@ export default function AdminPage() {
         />
       )}
 
+      {deletingService && (
+        <ConfirmDialog
+          open
+          title={`Delete ${deletingService.name}?`}
+          message="This removes the item from the public store. If it has already been sold, it is hidden instead so past orders keep their records. You can restore a hidden item with Show hidden."
+          confirmLabel="Delete item"
+          cancelLabel="Keep item"
+          tone="danger"
+          busy={Boolean(busy)}
+          onCancel={() => setDeletingService(null)}
+          onConfirm={async () => {
+            const result = await perform(
+              `/admin/services/${deletingService.id}`,
+              undefined,
+              'delete',
+            );
+            if (result) {
+              setNotice(
+                result.archived
+                  ? 'Item removed from the store. Past orders keep its name and price.'
+                  : 'Item deleted.',
+              );
+              setDeletingService(null);
+            }
+          }}
+        />
+      )}
+
       {editingMachine && (
         <MachineDialog
           key={editingMachine.id || 'new-machine'}
@@ -459,6 +520,23 @@ export default function AdminPage() {
         />
       )}
 
+      {deletingMachine && (
+        <ConfirmDialog
+          open
+          title={`Remove ${deletingMachine.label}?`}
+          message="This takes the machine off the floor roster. Past wash records stay, but the machine cannot be used again. A machine with work in progress cannot be removed."
+          confirmLabel="Remove machine"
+          cancelLabel="Keep machine"
+          tone="danger"
+          busy={Boolean(busy)}
+          onCancel={() => setDeletingMachine(null)}
+          onConfirm={async () => {
+            const result = await perform(`/admin/machines/${deletingMachine.id}`, undefined, 'delete');
+            if (result) setDeletingMachine(null);
+          }}
+        />
+      )}
+
       {refundPayment && (
         <RefundDialog
           key={refundPayment.id}
@@ -468,6 +546,31 @@ export default function AdminPage() {
           onSave={async (body: any) => {
             await perform(`/payments/${refundPayment.id}/refund`, body, 'post');
             setRefundPayment(null);
+          }}
+        />
+      )}
+
+      {movingWash && (
+        <WashMoveDialog
+          wash={movingWash}
+          machines={overview?.machines || []}
+          busy={Boolean(busy)}
+          onClose={() => setMovingWash(null)}
+          onSave={async (body) => {
+            await perform(`/wash-units/${movingWash.id}/move`, body, 'post');
+            setMovingWash(null);
+          }}
+        />
+      )}
+
+      {removingWash && (
+        <WashRemoveDialog
+          wash={removingWash}
+          busy={Boolean(busy)}
+          onClose={() => setRemovingWash(null)}
+          onSave={async (body) => {
+            await perform(`/wash-units/${removingWash.id}/remove`, body, 'post');
+            setRemovingWash(null);
           }}
         />
       )}
@@ -574,7 +677,7 @@ function OverviewTab({ data, onOpenOrder }: { data: any; onOpenOrder: (id: strin
               <p className="mt-1 font-semibold text-ink">{stats.new_customers_today ?? 0}</p>
             </div>
             <div>
-              <p className="label">Team active</p>
+              <p className="label">Staff active</p>
               <p className="mt-1 font-semibold text-ink">{stats.active_staff ?? 0}</p>
             </div>
             <div>
@@ -689,18 +792,24 @@ function FloorTab({
   data,
   machines,
   busy,
+  canWrite,
   machinePick,
   setMachinePick,
   perform,
   onOpenOrder,
+  onMove,
+  onRemove,
 }: {
   data: any;
   machines: any[];
   busy: string;
+  canWrite: boolean;
   machinePick: Record<string, string>;
   setMachinePick: (value: Record<string, string>) => void;
   perform: (path: string, body: unknown, method?: 'post' | 'patch' | 'put', after?: () => Promise<void> | void) => Promise<void>;
   onOpenOrder: (id: string) => void;
+  onMove: (wash: any) => void;
+  onRemove: (wash: any) => void;
 }) {
   const queue = data?.live_queue || [];
   const washers = machines.filter((m) => m.kind === 'washer' && m.status === 'available');
@@ -720,7 +829,9 @@ function FloorTab({
             <p className="eyebrow">Queue control</p>
             <h2 className="mt-1 text-lg font-semibold text-ink">Move the day forward</h2>
             <p className="mt-1 text-xs text-muted">
-              Pick a free machine or let the console use the first one. Every action is audited.
+              {canWrite
+                ? 'Pick a free machine or let the console use the first one. Every action is audited.'
+                : 'Only a super admin can move the floor forward. This view is read only.'}
             </p>
           </div>
           <span className="badge bg-accent-soft text-accent">{queue.length} in view</span>
@@ -729,7 +840,7 @@ function FloorTab({
           <Empty title="The floor is clear" sub="New queue units will appear here as soon as they are booked." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="table-clean min-w-[900px]">
+            <table className="table-clean min-w-[980px]">
               <thead>
                 <tr>
                   <th>Unit</th>
@@ -766,6 +877,7 @@ function FloorTab({
                       <td><Badge status={row.status} /></td>
                       <td className="tabular-nums">{fmtTime(row.est_start)}</td>
                       <td>
+                        {canWrite ? (
                         <div className="flex flex-wrap justify-end gap-1.5">
                           {canStart && (
                             <>
@@ -846,7 +958,28 @@ function FloorTab({
                               Skip
                             </button>
                           )}
+                          {!['collected', 'cancelled'].includes(row.status) && (
+                            <>
+                              <button
+                                className="btn btn-ghost btn-sm !px-3 !py-1.5 !text-xs"
+                                disabled={Boolean(busy)}
+                                onClick={() => onMove(row)}
+                              >
+                                Move
+                              </button>
+                              <button
+                                className="btn btn-ghost btn-sm !border-[#e0b9b3] !px-3 !py-1.5 !text-xs !text-[#8e4338]"
+                                disabled={Boolean(busy)}
+                                onClick={() => onRemove(row)}
+                              >
+                                Remove
+                              </button>
+                            </>
+                          )}
                         </div>
+                        ) : (
+                          <span className="text-xs text-muted">View only</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -973,12 +1106,14 @@ function CustomersTab({
   query,
   setQuery,
   onSearch,
+  canEdit,
   onEdit,
 }: {
   rows: any[];
   query: string;
   setQuery: (value: string) => void;
   onSearch: () => void;
+  canEdit: boolean;
   onEdit: (customer: any) => void;
 }) {
   return (
@@ -1031,7 +1166,11 @@ function CustomersTab({
                   <td className="text-right font-semibold tabular-nums">{kobo(row.spend)}</td>
                   <td className="text-xs text-muted">{row.last_order_at ? dateOnly(row.last_order_at) : 'Never'}</td>
                   <td className="text-right pr-5">
-                    <button className="btn btn-ghost btn-sm" onClick={() => onEdit(row)}>Edit</button>
+                    {canEdit ? (
+                      <button className="btn btn-ghost btn-sm" onClick={() => onEdit(row)}>Edit</button>
+                    ) : (
+                      <span className="text-xs text-muted">View only</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -1046,6 +1185,7 @@ function CustomersTab({
 function TeamTab({
   rows,
   actorRole,
+  canManage,
   onAdd,
   onEdit,
   onToggle,
@@ -1053,6 +1193,7 @@ function TeamTab({
 }: {
   rows: any[];
   actorRole: string;
+  canManage: boolean;
   onAdd: () => void;
   onEdit: (member: any) => void;
   onToggle: (member: any) => void;
@@ -1062,20 +1203,21 @@ function TeamTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted">
-          {rows.filter((row) => row.active).length} active accounts. Owners can manage staff, managers, and other owners.
+          {rows.filter((row) => row.active).length} active accounts. Only a super admin can add staff and choose exactly what each person can do.
         </p>
-        <button className="btn" onClick={onAdd}>Add team member</button>
+        {canManage && <button className="btn" onClick={onAdd}>Add Staff</button>}
       </div>
       {rows.length === 0 ? (
-        <Empty title="No team members yet" sub="Add the first manager or staff account." />
+        <Empty title="No staff accounts yet" sub="Add the first staff account and choose their permissions." />
       ) : (
         <div className="card !p-0 overflow-x-auto">
-          <table className="table-clean min-w-[760px]">
+          <table className="table-clean min-w-[820px]">
             <thead>
               <tr>
                 <th className="pl-5">Name</th>
                 <th>Email</th>
                 <th>Role</th>
+                <th>Access</th>
                 <th>Status</th>
                 <th>PIN</th>
                 <th className="text-right pr-5">Actions</th>
@@ -1084,12 +1226,17 @@ function TeamTab({
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td className="pl-5 font-semibold text-ink">{row.name || 'Team member'}</td>
+                  <td className="pl-5 font-semibold text-ink">{row.name || 'Staff member'}</td>
                   <td className="text-muted">{row.email}</td>
                   <td>
                     <span className="badge bg-accent-soft capitalize text-accent">
                       {row.role.replaceAll('_', ' ')}
                     </span>
+                  </td>
+                  <td className="text-xs text-muted">
+                    {row.full_access
+                      ? 'Full access'
+                      : `${(row.capabilities || []).length} of 8 permissions`}
                   </td>
                   <td>
                     <span className={`badge ${row.active ? 'bg-[#e5f5e9] text-[#2d6b43]' : 'bg-[#f4e7e5] text-[#8e4338]'}`}>
@@ -1098,16 +1245,20 @@ function TeamTab({
                   </td>
                   <td className="text-muted">{row.has_pin ? 'Set' : 'None'}</td>
                   <td className="text-right pr-5">
-                    <div className="flex justify-end gap-1.5">
-                      <button className="btn btn-ghost btn-sm" onClick={() => onEdit(row)}>Edit</button>
-                      <button
-                        className="btn btn-ghost btn-sm"
-                        disabled={Boolean(busy)}
-                        onClick={() => onToggle(row)}
-                      >
-                        {row.active ? 'Pause' : 'Activate'}
-                      </button>
-                    </div>
+                    {canManage ? (
+                      <div className="flex justify-end gap-1.5">
+                        <button className="btn btn-ghost btn-sm" onClick={() => onEdit(row)}>Edit</button>
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          disabled={Boolean(busy)}
+                          onClick={() => onToggle(row)}
+                        >
+                          {row.active ? 'Pause' : 'Activate'}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted">View only</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -1126,58 +1277,123 @@ function CatalogueTab({
   services,
   machines,
   busy,
+  canWrite,
   onEditService,
   onAddService,
+  onDeleteService,
   onEditMachine,
   onAddMachine,
+  onDeleteMachine,
   onMachineStatus,
 }: {
   services: any[];
   machines: any[];
   busy: string;
+  canWrite: boolean;
   onEditService: (service: any) => void;
   onAddService: () => void;
+  onDeleteService: (service: any) => void;
   onEditMachine: (machine: any) => void;
   onAddMachine: () => void;
+  onDeleteMachine: (machine: any) => void;
   onMachineStatus: (machine: any, status: string) => void;
 }) {
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenCount = services.filter((service) => !service.is_active).length;
+  const shown = useMemo(
+    () => services.filter((service) => showHidden || service.is_active),
+    [services, showHidden],
+  );
+
   return (
     <div className="space-y-5">
       <div className="card !p-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
           <div>
-            <p className="eyebrow">Services</p>
-            <h2 className="mt-1 text-lg font-semibold text-ink">Prices and availability</h2>
+            <p className="eyebrow">Catalogue</p>
+            <h2 className="mt-1 text-lg font-semibold text-ink">Products, prices and availability</h2>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              Active products appear in the public store. Hidden products stay out of the store.
+              Only a super admin can delete an item.
+            </p>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={onAddService}>Add service</button>
+          <div className="flex flex-wrap items-center gap-2">
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowHidden((value) => !value)}
+              >
+                {showHidden ? 'Hide hidden' : `Show hidden (${hiddenCount})`}
+              </button>
+            )}
+            {canWrite && (
+              <button className="btn btn-ghost btn-sm" onClick={onAddService}>
+                Add item
+              </button>
+            )}
+          </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="table-clean min-w-[620px]">
+          <table className="table-clean min-w-[680px]">
             <thead>
               <tr>
-                <th className="pl-5">Service</th>
-                <th>Kind</th>
+                <th className="pl-5">Item</th>
+                <th>Type</th>
                 <th>Status</th>
                 <th className="text-right">Price</th>
-                <th className="text-right pr-5">Action</th>
+                <th className="text-right pr-5">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {services.map((service) => (
-                <tr key={service.id}>
-                  <td className="pl-5 font-semibold text-ink">{service.name}</td>
-                  <td className="capitalize text-muted">{service.kind.replaceAll('_', ' ')}</td>
-                  <td>
-                    <span className={`badge ${service.is_active ? 'bg-[#e5f5e9] text-[#2d6b43]' : 'bg-[#f4e7e5] text-[#8e4338]'}`}>
-                      {service.is_active ? 'Active' : 'Hidden'}
-                    </span>
-                  </td>
-                  <td className="text-right font-semibold tabular-nums">{kobo(service.unit_price)}</td>
-                  <td className="text-right pr-5">
-                    <button className="btn btn-ghost btn-sm" onClick={() => onEditService(service)}>Edit</button>
+              {shown.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-sm text-muted">
+                    No items to show. Add an item or show hidden products.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                shown.map((service) => (
+                  <tr key={service.id}>
+                    <td className="pl-5 font-semibold text-ink">{service.name}</td>
+                    <td className="capitalize text-muted">{service.kind.replaceAll('_', ' ')}</td>
+                    <td>
+                      <span className={`badge ${service.is_active ? 'bg-[#e5f5e9] text-[#2d6b43]' : 'bg-[#f4e7e5] text-[#8e4338]'}`}>
+                        {service.is_active ? 'Active' : 'Hidden'}
+                      </span>
+                    </td>
+                    <td className="text-right font-semibold tabular-nums">{kobo(service.unit_price)}</td>
+                    <td className="pr-5 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        {canWrite ? (
+                          <>
+                            <button className="btn btn-ghost btn-sm" onClick={() => onEditService(service)}>
+                              Edit
+                            </button>
+                            {['self_service_wash', 'dropoff_wash'].includes(service.kind) ? (
+                              <span
+                                className="px-2 text-[11px] text-muted"
+                                title="Booking services cannot be deleted because the wash flow depends on them."
+                              >
+                                Used by booking
+                              </span>
+                            ) : (
+                              <button
+                                className="btn btn-ghost btn-sm !text-[#8d3f36]"
+                                onClick={() => onDeleteService(service)}
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-xs text-muted">View only</span>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1189,7 +1405,7 @@ function CatalogueTab({
             <p className="eyebrow">Machines</p>
             <h2 className="mt-1 text-lg font-semibold text-ink">The floor roster</h2>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={onAddMachine}>Add machine</button>
+          {canWrite && <button className="btn btn-ghost btn-sm" onClick={onAddMachine}>Add machine</button>}
         </div>
         <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
           {machines.map((machine) => (
@@ -1204,22 +1420,33 @@ function CatalogueTab({
               <p className="mt-3 text-xs text-muted">
                 {machine.current_customer ? `${machine.current_customer} · ${machine.current_unit}` : 'No active load'}
               </p>
-              <div className="mt-3 flex gap-2">
-                <select
-                  className="input !py-2 !text-xs"
-                  value={machine.status}
-                  disabled={Boolean(busy)}
-                  onChange={(event) => onMachineStatus(machine, event.target.value)}
-                >
-                  <option value="available">Available</option>
-                  <option value="running">Running</option>
-                  <option value="maintenance">Maintenance</option>
-                  <option value="error">Error</option>
-                </select>
-                <button className="btn btn-ghost btn-sm shrink-0" onClick={() => onEditMachine(machine)}>
-                  Edit
-                </button>
-              </div>
+              {canWrite ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <select
+                    className="input !py-2 !text-xs"
+                    value={machine.status}
+                    disabled={Boolean(busy)}
+                    onChange={(event) => onMachineStatus(machine, event.target.value)}
+                  >
+                    <option value="available">Available</option>
+                    <option value="running">Running</option>
+                    <option value="maintenance">Maintenance</option>
+                    <option value="error">Error</option>
+                  </select>
+                  <button className="btn btn-ghost btn-sm shrink-0" onClick={() => onEditMachine(machine)}>
+                    Edit
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-sm shrink-0 !border-[#e0b9b3] !text-[#8d3f36]"
+                    disabled={Boolean(busy)}
+                    onClick={() => onDeleteMachine(machine)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <p className="mt-3 text-xs text-muted">View only</p>
+              )}
             </div>
           ))}
         </div>
@@ -1231,15 +1458,24 @@ function CatalogueTab({
 function SettingsTab({
   data,
   busy,
+  canWrite,
   onSave,
+  onChangePassword,
 }: {
   data: any;
   busy: string;
+  canWrite: boolean;
   onSave: (body: any) => void;
+  onChangePassword: (body: any) => Promise<any | null>;
 }) {
   const [form, setForm] = useState<any>({
     settings: {},
     day: {},
+  });
+  const [passwordForm, setPasswordForm] = useState({
+    current_password: '',
+    new_password: '',
+    confirm_password: '',
   });
   useEffect(() => {
     if (data) setForm({ settings: { ...data.settings }, day: { ...data.day } });
@@ -1253,6 +1489,23 @@ function SettingsTab({
     }));
   const setDay = (key: string, value: any) =>
     setForm((current: any) => ({ ...current, day: { ...current.day, [key]: value } }));
+  const passwordReady =
+    passwordForm.current_password.length > 0 &&
+    passwordForm.new_password.length >= 8 &&
+    /[A-Za-z]/.test(passwordForm.new_password) &&
+    /\d/.test(passwordForm.new_password) &&
+    passwordForm.new_password === passwordForm.confirm_password;
+
+  async function submitPassword() {
+    if (!passwordReady || busy) return;
+    const result = await onChangePassword({
+      current_password: passwordForm.current_password,
+      new_password: passwordForm.new_password,
+    });
+    if (result) {
+      setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -1261,15 +1514,27 @@ function SettingsTab({
           <p className="eyebrow">Business rules</p>
           <h2 className="mt-1 text-lg font-semibold text-ink">Cycle timing and pricing</h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <NumberField label="Wash minutes" value={form.settings.wash_minutes} onChange={(v) => setSetting('wash_minutes', v)} />
-            <NumberField label="Dry minutes" value={form.settings.dry_minutes} onChange={(v) => setSetting('dry_minutes', v)} />
-            <NumberField label="Grace minutes" value={form.settings.grace_minutes} onChange={(v) => setSetting('grace_minutes', v)} />
-            <NumberField label="Max wait minutes" value={form.settings.max_wait_minutes} onChange={(v) => setSetting('max_wait_minutes', v)} />
-            <NumberField label="Wash price (kobo)" value={form.settings.wash_price_kobo} onChange={(v) => setSetting('wash_price_kobo', v)} />
-            <NumberField label="Order number start" value={form.settings.order_no_start} onChange={(v) => setSetting('order_no_start', v)} />
+            <NumberField label="Wash minutes" value={form.settings.wash_minutes} disabled={!canWrite} onChange={(v) => setSetting('wash_minutes', v)} />
+            <NumberField label="Dry minutes" value={form.settings.dry_minutes} disabled={!canWrite} onChange={(v) => setSetting('dry_minutes', v)} />
+            <NumberField label="Grace minutes" value={form.settings.grace_minutes} disabled={!canWrite} onChange={(v) => setSetting('grace_minutes', v)} />
+            <NumberField label="Max wait minutes" value={form.settings.max_wait_minutes} disabled={!canWrite} onChange={(v) => setSetting('max_wait_minutes', v)} />
+            <NumberField
+              label="Wash price"
+              prefix="₦"
+              disabled={!canWrite}
+              value={
+                form.settings.wash_price_kobo === '' || form.settings.wash_price_kobo == null
+                  ? ''
+                  : String(Number(form.settings.wash_price_kobo) / 100)
+              }
+              step="0.01"
+              min="0"
+              onChange={(v) => setSetting('wash_price_kobo', v === '' ? '' : String(Math.round(Number(v) * 100)))}
+            />
+            <NumberField label="Order number start" value={form.settings.order_no_start} disabled={!canWrite} onChange={(v) => setSetting('order_no_start', v)} />
           </div>
           <p className="mt-3 text-xs leading-5 text-muted">
-            Money is stored in kobo. 400000 kobo is 4,000 naira.
+            Enter prices in naira. Customers see the same amount at checkout.
           </p>
         </div>
 
@@ -1280,35 +1545,92 @@ function SettingsTab({
             <Toggle
               label="Accepting self-service bookings"
               checked={Boolean(form.day.accepting_bookings)}
+              disabled={!canWrite}
               onChange={(value) => setDay('accepting_bookings', value)}
             />
             <Toggle
               label="Drop-off is open"
               checked={Boolean(form.day.dropoff_open)}
+              disabled={!canWrite}
               onChange={(value) => setDay('dropoff_open', value)}
             />
             <div className="grid gap-3 sm:grid-cols-2">
-              <NumberField label="Drop-off capacity" value={form.day.dropoff_capacity} onChange={(v) => setDay('dropoff_capacity', v === '' ? '' : Number(v))} />
+              <NumberField label="Drop-off capacity" value={form.day.dropoff_capacity} disabled={!canWrite} onChange={(v) => setDay('dropoff_capacity', v === '' ? '' : Number(v))} />
               <div>
                 <label className="label mb-1.5 block">Queue opens</label>
-                <input className="input" type="time" value={form.day.queue_opens_at || ''} onChange={(event) => setDay('queue_opens_at', event.target.value)} />
+                <input className="input" type="time" disabled={!canWrite} value={form.day.queue_opens_at || ''} onChange={(event) => setDay('queue_opens_at', event.target.value)} />
               </div>
               <div>
                 <label className="label mb-1.5 block">Queue closes</label>
-                <input className="input" type="time" value={form.day.queue_closes_at || ''} onChange={(event) => setDay('queue_closes_at', event.target.value)} />
+                <input className="input" type="time" disabled={!canWrite} value={form.day.queue_closes_at || ''} onChange={(event) => setDay('queue_closes_at', event.target.value)} />
               </div>
             </div>
           </div>
         </div>
       </div>
 
+      <div className="card">
+        <p className="eyebrow">Account security</p>
+        <h2 className="mt-1 text-lg font-semibold text-ink">Change your password</h2>
+        <p className="mt-1 max-w-xl text-sm leading-6 text-muted">
+          Update the password for your signed-in admin account. Your current password is required.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="label mb-1.5 block" htmlFor="current-password">Current password</label>
+            <input
+              id="current-password"
+              className="input"
+              type="password"
+              autoComplete="current-password"
+              value={passwordForm.current_password}
+              onChange={(event) => setPasswordForm((current) => ({ ...current, current_password: event.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="label mb-1.5 block" htmlFor="new-password">New password</label>
+            <input
+              id="new-password"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              value={passwordForm.new_password}
+              onChange={(event) => setPasswordForm((current) => ({ ...current, new_password: event.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="label mb-1.5 block" htmlFor="confirm-password">Confirm new password</label>
+            <input
+              id="confirm-password"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              value={passwordForm.confirm_password}
+              onChange={(event) => setPasswordForm((current) => ({ ...current, confirm_password: event.target.value }))}
+            />
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs leading-5 text-muted">
+            Use at least 8 characters with a letter and a number.
+          </p>
+          <button className="btn btn-ghost btn-sm" disabled={!passwordReady || Boolean(busy)} onClick={submitPassword}>
+            {busy === '/auth/change-password' ? 'Updating...' : 'Update password'}
+          </button>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white p-4">
         <p className="text-xs leading-5 text-muted">
-          Changes apply to new queue calculations. Existing washes keep their current timing.
+          {canWrite
+            ? 'Changes apply to new queue calculations. Existing washes keep their current timing.'
+            : 'Only a super admin can change prices, hours, or business rules.'}
         </p>
-        <button className="btn" disabled={Boolean(busy)} onClick={() => onSave(form)}>
-          {busy ? 'Saving...' : 'Save settings'}
-        </button>
+        {canWrite && (
+          <button className="btn" disabled={Boolean(busy)} onClick={() => onSave(form)}>
+            {busy ? 'Saving...' : 'Save settings'}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1471,6 +1793,10 @@ function OrderDialog({
   onAction: (path: string, body: any) => Promise<void>;
 }) {
   const canCancel = !['collected', 'cancelled', 'expired'].includes(order.status);
+  const [payOpen, setPayOpen] = useState(false);
+  const [payMethod, setPayMethod] = useState('cash');
+  const [payAmount, setPayAmount] = useState(order.balance > 0 ? String(order.balance / 100) : '');
+  const canComplete = !['collected', 'cancelled', 'expired'].includes(order.status) && (order.units_detail || []).length > 0;
   return (
     <Dialog title={`Order #${order.order_no}`} onClose={onClose}>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -1538,13 +1864,18 @@ function OrderDialog({
           <button
             className="btn btn-sm"
             disabled={Boolean(busy)}
-            onClick={() => {
-              if (window.confirm(`Record the remaining ${kobo(order.balance)} as cash?`)) {
-                onAction(`/orders/${order.id}/payments`, { method: 'cash', amount: order.balance });
-              }
-            }}
+            onClick={() => setPayOpen((open) => !open)}
           >
-            Record cash balance
+            {payOpen ? 'Hide payment' : 'Record payment'}
+          </button>
+        )}
+        {canComplete && (
+          <button
+            className="btn btn-ghost btn-sm"
+            disabled={Boolean(busy)}
+            onClick={() => onAction(`/orders/${order.id}/complete`, { reason: 'Customer collected the order' })}
+          >
+            Complete order
           </button>
         )}
         {canCancel && (
@@ -1562,6 +1893,60 @@ function OrderDialog({
         )}
         <button className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
       </div>
+
+      {payOpen && order.balance > 0 && (
+        <div className="mt-4 rounded-2xl border border-line bg-paper p-4">
+          <p className="label mb-2">Record a payment</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label mb-1.5 block" htmlFor="admin-pay-amount">Amount</label>
+              <div className="relative">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sm font-semibold text-ink">₦</span>
+                <input
+                  id="admin-pay-amount"
+                  className="input pl-8"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={payAmount}
+                  onChange={(event) => setPayAmount(event.target.value)}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="label mb-1.5 block" htmlFor="admin-pay-method">Method</label>
+              <select
+                id="admin-pay-method"
+                className="input"
+                value={payMethod}
+                onChange={(event) => setPayMethod(event.target.value)}
+              >
+                <option value="cash">Cash</option>
+                <option value="transfer">Transfer</option>
+                <option value="pos">POS terminal</option>
+                <option value="card">Card</option>
+              </select>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted">Balance on this order: {kobo(order.balance)}</p>
+            <button
+              className="btn btn-sm"
+              disabled={Boolean(busy) || Number(payAmount) <= 0}
+              onClick={async () => {
+                await onAction(`/orders/${order.id}/payments`, {
+                  method: payMethod,
+                  amount: Math.round(Number(payAmount) * 100),
+                });
+                setPayOpen(false);
+              }}
+            >
+              {busy ? 'Recording...' : 'Record payment'}
+            </button>
+          </div>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -1616,12 +2001,14 @@ function CustomerDialog({
 function TeamDialog({
   member,
   actorRole,
+  capabilities,
   busy,
   onClose,
   onSave,
 }: {
   member: any;
   actorRole: string;
+  capabilities: any[];
   busy: string;
   onClose: () => void;
   onSave: (body: any) => void;
@@ -1634,11 +2021,24 @@ function TeamDialog({
     password: '',
     pin: '',
     is_active: member.active ?? true,
+    capabilities: Array.isArray(member.capabilities) ? member.capabilities : [],
   });
   const roles = ['staff', 'manager', 'owner'];
   if (actorRole === 'super_admin') roles.push('super_admin');
+  const isStaff = form.role === 'staff';
+  const allSelected = capabilities.every((item) => form.capabilities.includes(item.id));
+
+  function toggleCapability(id: string) {
+    setForm((current) => ({
+      ...current,
+      capabilities: current.capabilities.includes(id)
+        ? current.capabilities.filter((value: string) => value !== id)
+        : [...current.capabilities, id],
+    }));
+  }
+
   return (
-    <Dialog title={isNew ? 'Add team member' : `Edit ${member.name || member.email}`} onClose={onClose}>
+    <Dialog title={isNew ? 'Add Staff' : `Edit ${member.name || member.email}`} onClose={onClose}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
         <Field label="Email" value={form.email} onChange={(v) => setForm({ ...form, email: v })} disabled={!isNew} />
@@ -1673,6 +2073,66 @@ function TeamDialog({
           </div>
         )}
       </div>
+
+      <div className="mt-5 rounded-2xl border border-line bg-paper p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="label">Operational permissions</p>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              {isStaff
+                ? 'Choose exactly what this staff account can do at the counter and on the floor.'
+                : 'Managers, owners, and super admins always have every permission.'}
+            </p>
+          </div>
+          {isStaff && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() =>
+                setForm({
+                  ...form,
+                  capabilities: allSelected ? [] : capabilities.map((item) => item.id),
+                })
+              }
+            >
+              {allSelected ? 'Clear all' : 'Select all'}
+            </button>
+          )}
+        </div>
+
+        {isStaff ? (
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {capabilities.map((item) => {
+              const checked = form.capabilities.includes(item.id);
+              return (
+                <label
+                  key={item.id}
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
+                    checked ? 'border-accent bg-white' : 'border-line bg-white/60 hover:border-accent/50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleCapability(item.id)}
+                    className="mt-0.5 h-4 w-4 rounded border-line text-accent"
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold text-ink">{item.label}</span>
+                    <span className="mt-0.5 block text-xs leading-5 text-muted">{item.description}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#bfe3d2] bg-[#eefaf3] px-3 py-2 text-sm text-[#256b47]">
+            <ShieldIcon className="h-4 w-4" />
+            Full operational access included with this role.
+          </div>
+        )}
+      </div>
+
       <div className="mt-6 flex justify-end gap-2">
         <button className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
         <button
@@ -1687,10 +2147,11 @@ function TeamDialog({
               pin: form.pin || undefined,
             };
             if (isNew) body.email = form.email;
+            if (form.role === 'staff') body.capabilities = form.capabilities;
             onSave(body);
           }}
         >
-          {busy ? 'Saving...' : isNew ? 'Create account' : 'Save member'}
+          {busy ? 'Saving...' : isNew ? 'Create staff account' : 'Save staff'}
         </button>
       </div>
     </Dialog>
@@ -1715,21 +2176,37 @@ function ServiceDialog({
     price: service.unit_price != null ? String(service.unit_price / 100) : '',
     is_active: service.is_active ?? true,
   });
+  const price = Number(form.price);
+  const priceValid = form.price !== '' && Number.isFinite(price) && price >= 0;
+  const canSave = form.name.trim().length > 0 && priceValid;
   return (
-    <Dialog title={isNew ? 'Add service' : `Edit ${service.name}`} onClose={onClose}>
+    <Dialog title={isNew ? 'Add item' : `Edit ${service.name}`} onClose={onClose}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Service name" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
+        <Field label="Item name" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
         <div>
-          <label className="label mb-1.5 block">Kind</label>
+          <label className="label mb-1.5 block">Type</label>
           <select className="input" value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>
             <option value="self_service_wash">Self-service wash</option>
             <option value="dropoff_wash">Drop-off wash</option>
-            <option value="retail">Retail</option>
+            <option value="retail">Retail essential</option>
             <option value="drink">Drink</option>
             <option value="coffee">Coffee</option>
+            <option value="other">Other product</option>
           </select>
+          <p className="mt-1.5 text-[11px] leading-5 text-muted">
+            Retail, drink, coffee, and other products appear in the public store.
+          </p>
         </div>
-        <Field label="Price in naira" value={form.price} onChange={(v) => setForm({ ...form, price: v })} type="number" />
+        <Field
+          label="Price"
+          value={form.price}
+          onChange={(v) => setForm({ ...form, price: v })}
+          type="number"
+          inputMode="decimal"
+          step="0.01"
+          min="0"
+          prefix="₦"
+        />
         <div className="flex items-center gap-2 pt-6">
           <input
             id="service-active"
@@ -1741,21 +2218,29 @@ function ServiceDialog({
           <label htmlFor="service-active" className="text-sm text-ink">Visible to customers</label>
         </div>
       </div>
+      <p className="mt-3 text-xs leading-5 text-muted">
+        Enter the amount in naira, for example 500 or 500.50.
+      </p>
+      {!canSave && (
+        <p className="mt-2 text-xs text-[#8d3f36]">
+          Add an item name and a price of zero or more before saving.
+        </p>
+      )}
       <div className="mt-6 flex justify-end gap-2">
         <button className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
         <button
           className="btn btn-sm"
-          disabled={Boolean(busy)}
+          disabled={Boolean(busy) || !canSave}
           onClick={() =>
             onSave({
-              name: form.name,
+              name: form.name.trim(),
               kind: form.kind,
-              unit_price: Math.round(Number(form.price || 0) * 100),
+              unit_price: Math.round(price * 100),
               is_active: form.is_active,
             })
           }
         >
-          {busy ? 'Saving...' : 'Save service'}
+          {busy ? 'Saving...' : isNew ? 'Add item' : 'Save item'}
         </button>
       </div>
     </Dialog>
@@ -1826,7 +2311,16 @@ function RefundDialog({
   return (
     <Dialog title={`Refund order #${payment.order_no}`} onClose={onClose}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Refund amount in naira" value={amount} onChange={setAmount} type="number" />
+        <Field
+          label="Refund amount"
+          value={amount}
+          onChange={setAmount}
+          type="number"
+          inputMode="decimal"
+          step="0.01"
+          min="0"
+          prefix="₦"
+        />
         <div>
           <label className="label mb-1.5 block">Reason</label>
           <input className="input" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Optional note for the audit trail" />
@@ -1885,23 +2379,46 @@ function Field({
   onChange,
   type = 'text',
   disabled = false,
+  prefix,
+  inputMode,
+  step,
+  min,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   type?: string;
   disabled?: boolean;
+  prefix?: string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+  step?: string;
+  min?: string;
 }) {
+  const input = (
+    <input
+      className={prefix ? 'input pl-8' : 'input'}
+      type={type}
+      inputMode={inputMode}
+      step={step}
+      min={min}
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
   return (
     <div>
       <label className="label mb-1.5 block">{label}</label>
-      <input
-        className="input"
-        type={type}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      {prefix ? (
+        <div className="relative">
+          <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sm font-semibold text-ink">
+            {prefix}
+          </span>
+          {input}
+        </div>
+      ) : (
+        input
+      )}
     </div>
   );
 }
@@ -1910,31 +2427,56 @@ function NumberField({
   label,
   value,
   onChange,
+  step,
+  min,
+  prefix,
+  disabled = false,
 }: {
   label: string;
   value: any;
   onChange: (value: string) => void;
+  step?: string;
+  min?: string;
+  prefix?: string;
+  disabled?: boolean;
 }) {
+  const input = (
+    <input
+      className={prefix ? 'input pl-8' : 'input'}
+      type="number"
+      inputMode="decimal"
+      step={step}
+      min={min}
+      disabled={disabled}
+      value={value ?? ''}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
   return (
     <div>
       <label className="label mb-1.5 block">{label}</label>
-      <input
-        className="input"
-        type="number"
-        value={value ?? ''}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      {prefix ? (
+        <div className="relative">
+          <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sm font-semibold text-ink">
+            {prefix}
+          </span>
+          {input}
+        </div>
+      ) : (
+        input
+      )}
     </div>
   );
 }
 
-function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+function Toggle({ label, checked, onChange, disabled = false }: { label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-[#f8fbfb] px-3 py-2.5">
+    <label className={`flex items-center justify-between gap-3 rounded-xl border border-line bg-[#f8fbfb] px-3 py-2.5 ${disabled ? '' : 'cursor-pointer'}`}>
       <span className="text-sm text-ink">{label}</span>
       <input
         type="checkbox"
         checked={checked}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
         className="h-4 w-4 rounded border-line text-accent"
       />

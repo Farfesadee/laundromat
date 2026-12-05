@@ -1,33 +1,28 @@
 import 'react-phone-number-input/style.css';
 import './globals.css';
 import type { Metadata } from 'next';
-import { Bricolage_Grotesque, DM_Sans } from 'next/font/google';
+import localFont from 'next/font/local';
 import { AuthProvider } from '../lib/auth';
-import { Nav } from './nav';
-import { SiteFooter } from '../components/site-footer';
+import { Chrome } from './chrome';
 
-const bodyFont = DM_Sans({
-  subsets: ['latin'],
-  weight: 'variable',
+const poppins = localFont({
+  src: [
+    { path: '../fonts/Poppins-Regular.ttf', weight: '400', style: 'normal' },
+    { path: '../fonts/Poppins-Medium.ttf', weight: '500', style: 'normal' },
+    { path: '../fonts/Poppins-SemiBold.ttf', weight: '600', style: 'normal' },
+    { path: '../fonts/Poppins-Bold.ttf', weight: '700', style: 'normal' },
+  ],
   variable: '--font-body',
   display: 'swap',
 });
 
-const displayFont = Bricolage_Grotesque({
-  subsets: ['latin'],
-  weight: 'variable',
-  variable: '--font-display',
-  display: 'swap',
-});
-
 export const metadata: Metadata = {
-  title: 'LAUNDROMAT | Self-service laundry, without the wait',
+  title: 'SpinEase | Laundromat and Cafe',
   description:
-    'Reserve a washer, follow the live queue, and collect fresh laundry the same day. Self-service laundry with secure payments and real support.',
+    'Self-service laundry and a little cafe in Shomolu. Book a wash, follow the live queue, and collect fresh laundry the same day.',
   openGraph: {
-    title: 'LAUNDROMAT | Self-service laundry, without the wait',
-    description:
-      'Reserve a washer, follow the live queue, and collect fresh laundry the same day.',
+    title: 'SpinEase | Laundromat and Cafe',
+    description: 'Fresh laundry, more time for life. SpinEase in Shomolu, Lagos.',
     type: 'website',
   },
 };
@@ -35,13 +30,9 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={`${bodyFont.variable} ${displayFont.variable} flex min-h-screen flex-col`}>
+      <body className={`${poppins.variable} flex min-h-screen flex-col`}>
         <AuthProvider>
-          <Nav />
-          <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-6 sm:px-6 sm:py-8">
-            {children}
-          </main>
-          <SiteFooter />
+          <Chrome>{children}</Chrome>
         </AuthProvider>
       </body>
     </html>

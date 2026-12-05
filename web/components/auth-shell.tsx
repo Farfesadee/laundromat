@@ -28,7 +28,7 @@ export function AuthShell({
           <img src={image} alt={imageAlt} className="absolute inset-0 h-full w-full object-cover" />
           <div className="absolute inset-0 bg-[#0b3c49]/80" />
           <div className="relative flex h-full flex-col justify-between p-10 xl:p-12">
-            <Link href="/" className="inline-flex w-fit" aria-label="LAUNDROMAT home">
+            <Link href="/" className="inline-flex w-fit" aria-label="SpinEase home">
               <Logo light />
             </Link>
             <div className="max-w-md">
@@ -46,7 +46,7 @@ export function AuthShell({
 
         <div className="flex min-w-0 flex-col justify-center p-6 sm:p-10 xl:p-12">
           <div className="mb-8 flex items-center justify-between">
-            <Link href="/" className="inline-flex lg:hidden" aria-label="LAUNDROMAT home">
+            <Link href="/" className="inline-flex lg:hidden" aria-label="SpinEase home">
               <Logo />
             </Link>
             <Link

@@ -147,4 +147,17 @@ export function PhoneField({
   );
 }
 
+/** Accept national and international formats and return E.164 for Nigeria. */
+export function normalizePhone(value: string): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('@')) return trimmed.toLowerCase();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('234')) return `+${digits}`;
+  if (digits.startsWith('0')) return `+234${digits.slice(1)}`;
+  if (digits.length === 10) return `+234${digits}`;
+  return trimmed.startsWith('+') ? trimmed : `+${digits}`;
+}
+
 export { isValidPhoneNumber };

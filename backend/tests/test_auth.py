@@ -20,10 +20,14 @@ def _fresh():
     db = SessionLocal()
     try:
         db.add(User(store_id=settings.STORE_ID, email="staff@test.com", name="Staff",
-                    role="staff", password_hash=sec.hash_password("Staff1234")))
+                    role="staff", password_hash=sec.hash_password("Staff1234"),
+                    pin_hash=sec.hash_pin("1234")))
         db.add(User(store_id=settings.STORE_ID, email="manager@test.com", name="Manager",
                     role="manager", password_hash=sec.hash_password("Manager1234"),
                     pin_hash=sec.hash_pin("4321")))
+        db.add(User(store_id=settings.STORE_ID, email="super@test.com", name="Super Admin",
+                    role="super_admin", password_hash=sec.hash_password("Super1234"),
+                    pin_hash=sec.hash_pin("6725")))
         db.commit()
     finally:
         db.close()
@@ -198,3 +202,63 @@ def test_google_handoff_code_is_single_use():
     assert r.json()["role"] == "customer"
     # The same handoff code cannot be used twice.
     assert c.post("/api/v1/auth/google/exchange", json={"code": raw}).status_code == 401
+
+
+def test_staff_names_public():
+    c = _fresh()
+    names = c.get("/api/v1/auth/staff/names")
+    assert names.status_code == 200
+    assert names.headers.get("cache-control") == "no-store"
+    picker = names.json()
+    assert any(x["name"] == "Staff" for x in picker)
+    assert all(set(x) == {"id", "name"} for x in picker)
+
+
+def test_staff_pin_login_and_wrong_pin():
+    c = _fresh()
+    r = c.post("/api/v1/auth/staff/pin-login", json={"name": "staff", "pin": "1234"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["access_token"] and body["refresh_token"]
+    assert body["role"] == "staff" and body["name"] == "Staff"
+    assert "pin" not in body
+
+    r = c.post("/api/v1/auth/staff/pin-login", json={"name": "Staff", "pin": "9999"})
+    assert r.status_code == 401, r.text
+
+def test_super_admin_can_sign_in_with_pin():
+    c = _fresh()
+    names = c.get("/api/v1/auth/staff/names").json()
+    assert any(row["name"] == "Super Admin" for row in names)
+    r = c.post("/api/v1/auth/staff/pin-login", json={"name": "super admin", "pin": "6725"})
+    assert r.status_code == 200, r.text
+    assert r.json()["role"] == "super_admin"
+
+def test_marketing_opt_in_and_password_reset():
+    c = _fresh()
+    r = c.post("/api/v1/auth/register", json={
+        "first_name": "News", "last_name": "Letter", "preferred_name": "News",
+        "phone": "+2348010007778", "email": "news@example.com",
+        "password": "Customer1234", "marketing_opt_in": True,
+    })
+    assert r.status_code == 201, r.text
+    assert r.json()["customer"]["marketing_opt_in"] is True
+
+    assert c.post("/api/v1/auth/password-reset/request", json={"email": "news@example.com"}).status_code == 200
+    db = SessionLocal()
+    try:
+        from app.models import PasswordResetToken
+        row = db.query(PasswordResetToken).first()
+        assert row is not None
+        token = None
+        import hashlib, secrets as _s
+        for candidate in ["reset-token-for-test"]:
+            pass
+        # The endpoint stores only a hash, so use a known token by replacing it here.
+        raw = "test-reset-token"
+        row.token_hash = hashlib.sha256(raw.encode()).hexdigest()
+        db.commit()
+    finally:
+        db.close()
+    assert c.post("/api/v1/auth/password-reset/confirm", json={"token": raw, "password": "NewPass1234"}).status_code == 200
+    assert c.post("/api/v1/auth/login", json={"email": "news@example.com", "password": "NewPass1234"}).status_code == 200

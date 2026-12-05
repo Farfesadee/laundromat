@@ -1,0 +1,24 @@
+# Dependencies for the cPanel Python App (Passenger WSGI + a2wsgi).
+# Install inside the virtualenv created by Setup Python App:
+#   pip install -r requirements-cpanel.txt
+#
+# uvicorn, alembic, pytest, and asyncpg are intentionally omitted because
+# Passenger supplies the server and the cPanel package uses SQLite.
+
+fastapi>=0.115
+sqlalchemy>=2.0
+pydantic>=2.0
+pydantic-settings>=2.0
+python-jose>=3.3
+PyJWT>=2.8
+passlib[bcrypt]>=1.7
+bcrypt>=4.1
+python-multipart>=0.0.9
+httpx>=0.27
+email-validator>=2.0
+phonenumbers>=8.13
+python-dotenv>=1.0
+a2wsgi>=1.10
+
+# Only needed if DATABASE_URL points at PostgreSQL instead of SQLite.
+psycopg2-binary>=2.9

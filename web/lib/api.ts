@@ -56,6 +56,7 @@ function friendlyError(status: number, detail: unknown): string {
   return STATUS_MESSAGES[status] || 'That request did not go through. Please try again.';
 }
 
+/** Format an integer kobo amount from the API as naira for display. */
 export const kobo = (n: number | null | undefined) =>
   n == null ? '-' : '₦' + (n / 100).toLocaleString('en-NG');
 
@@ -97,10 +98,14 @@ export const api = {
     req<T>(path, { method: 'PUT', body: JSON.stringify(body ?? {}) }, token),
   patch: <T,>(path: string, body: unknown, token?: string | null) =>
     req<T>(path, { method: 'PATCH', body: JSON.stringify(body ?? {}) }, token),
+  del: <T,>(path: string, token?: string | null) =>
+    req<T>(path, { method: 'DELETE' }, token),
   estimate: (washes: number) => req<{ wait_minutes: number | null; first_start: string | null; accepting: boolean }>(`/queue/estimate?washes=${washes}`),
   publicQueue: () => req<{ now_serving: any[]; coming_up: any[] }>(`/queue/public`),
   services: () => req<{ id: string; kind: string; name: string; unit_price: number }[]>(`/services`),
+  storeCatalogue: () => req<{ id: string; kind: string; name: string; unit_price: number }[]>(`/store/catalogue`),
   storeStatus: () => req<{ accepting: boolean; dropoff_open: boolean; dropoff_capacity: number; wait_minutes: number | null; payments_online: boolean }>(`/store/status`),
+  storePromos: () => req<{ id: string; name: string; percent: number; applies_to: string }[]>(`/store/promos`),
 };
 
 const KEY = 'laundromat_token';

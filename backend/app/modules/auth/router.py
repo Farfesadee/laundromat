@@ -15,11 +15,13 @@ Security properties:
 - Manager PIN: rate-limited like a password, every check audited.
 """
 from __future__ import annotations
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -27,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.core import security as sec
 from app.core.config import settings
+from app.core.email import welcome_email, password_reset_email
 from app.core.constants import (
     LOGIN_LOCKOUT_MINUTES, LOGIN_MAX_FAILURES, OTP_COOLDOWN_SECONDS,
     OTP_MAX_ATTEMPTS, OTP_MAX_PER_HOUR, OTP_TTL_MINUTES,
@@ -35,8 +38,8 @@ from app.core.constants import (
 )
 from app.core.database import get_db
 from app.core.deps import _client_ip, audit, get_current_principal, get_store_id, login_locked, record_login, require_role
-from app.models import Customer, LoginCode, OtpChallenge, RefreshToken, User
-from app.schemas import GoogleExchangeIn, LoginIn, OTPRequest, OTPVerify, RegisterIn, StaffLoginIn
+from app.models import Customer, LoginCode, OtpChallenge, PasswordResetToken, RefreshToken, User
+from app.schemas import ChangePasswordIn, GoogleExchangeIn, LoginIn, OTPRequest, OTPVerify, RegisterIn, StaffLoginIn, StaffPinLoginIn
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _GENERIC = "Invalid credentials"
@@ -63,11 +66,17 @@ def _customer_payload(c: Customer) -> dict:
         "preferred_name": c.preferred_name or "",
         "phone": c.phone or "",
         "email": c.email or "",
+        "marketing_opt_in": bool(c.marketing_opt_in),
     }
 
 
 @router.post("/register", status_code=201)
-def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
+def register(
+    body: RegisterIn,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     phone = sec.normalize_phone(body.phone)
     email = str(body.email).strip().lower()
     if db.query(Customer).filter(Customer.phone == phone).first():
@@ -82,7 +91,7 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
         first_name=body.first_name.strip(), last_name=body.last_name.strip(),
         preferred_name=(body.preferred_name or body.first_name or phone).strip(),
         phone=phone, email=email, password_hash=password_hash,
-        registered_via="online", segment="new",
+        registered_via="online", segment="new", marketing_opt_in=body.marketing_opt_in,
     )
     db.add(c)
     try:
@@ -93,7 +102,63 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     audit(db, c.id, "auth.register", "customer", c.id, None, {"phone": phone, "email": email}, ip=_client_ip(request), store_id=c.store_id)
     db.commit()
     session = _issue_session(db, c.id, "customer", c.store_id)
+    if email:
+        background_tasks.add_task(welcome_email, email, c.preferred_name or c.first_name)
     return {"customer": _customer_payload(c), **session}
+
+
+@router.post("/password-reset/request")
+def password_reset_request(
+    body: dict,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    email = str(body.get("email") or "").strip().lower()
+    c = (
+        db.query(Customer)
+        .filter(func.lower(Customer.email) == email, Customer.email != "")
+        .first()
+        if email
+        else None
+    )
+    if c and c.email:
+        token = secrets.token_urlsafe(32)
+        db.add(PasswordResetToken(
+            store_id=c.store_id or get_store_id(),
+            customer_id=c.id,
+            token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=30),
+        ))
+        db.commit()
+        link = f"{settings.FRONTEND_URL}/reset-password?token={token}"
+        background_tasks.add_task(
+            password_reset_email, c.email, c.preferred_name or c.first_name or "", link
+        )
+    return {"ok": True}
+
+
+@router.post("/password-reset/confirm")
+def password_reset_confirm(body: dict, db: Session = Depends(get_db)):
+    token = str(body.get("token") or "")
+    password = str(body.get("password") or "")
+    if not token:
+        raise HTTPException(400, "This reset link is not valid.")
+    sec.validate_password(password)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    row = (
+        db.query(PasswordResetToken)
+        .filter(PasswordResetToken.token_hash == digest, PasswordResetToken.used_at.is_(None))
+        .first()
+    )
+    if not row or row.expires_at < datetime.now(timezone.utc).replace(tzinfo=None):
+        raise HTTPException(400, "This reset link has expired. Please request a new one.")
+    c = db.get(Customer, row.customer_id)
+    if not c:
+        raise HTTPException(400, "This reset link is not valid.")
+    c.password_hash = sec.hash_password(password)
+    row.used_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/providers")
@@ -359,6 +424,89 @@ def staff_login(body: StaffLoginIn, request: Request, db: Session = Depends(get_
     db.commit()
     session = _issue_session(db, u.id, u.role, u.store_id)
     return {**session, "role": u.role, "name": u.name}
+
+
+@router.get("/staff/names")
+def staff_names(response: Response, db: Session = Depends(get_db)):
+    """Public picker list for the staff desk. No contact details or PINs."""
+    response.headers["Cache-Control"] = "no-store"
+    rows = (
+        db.query(User)
+        .filter(
+            User.role.in_((ROLE_STAFF, ROLE_MANAGER, ROLE_OWNER, ROLE_SUPER_ADMIN)),
+            User.is_active == True,  # noqa: E712
+            User.pin_hash != "",
+        )
+        .order_by(User.name)
+        .all()
+    )
+    return [{"id": u.id, "name": u.name} for u in rows if u.name]
+
+
+@router.post("/staff/pin-login")
+def staff_pin_login(body: StaffPinLoginIn, request: Request, db: Session = Depends(get_db)):
+    """Sign in at the shared desk with a picked name and the host's own PIN."""
+    name = (body.name or "").strip()
+    pin = (body.pin or "").strip()
+    key = f"name:{name.lower()}"
+    ip = _client_ip(request)
+    if login_locked(db, key, LOGIN_MAX_FAILURES, LOGIN_LOCKOUT_MINUTES):
+        raise HTTPException(429, "Too many attempts. Try again later.")
+    user = None
+    if name and pin:
+        for candidate in db.query(User).filter(
+            User.role.in_((ROLE_STAFF, ROLE_MANAGER, ROLE_OWNER, ROLE_SUPER_ADMIN)),
+            User.is_active == True,  # noqa: E712
+            User.pin_hash != "",
+        ).all():
+            if (candidate.name or "").strip().lower() == name.lower() and candidate.pin_hash and sec.verify_pin(pin, candidate.pin_hash):
+                user = candidate
+                break
+    ok = user is not None
+    record_login(db, key, ok, ip)
+    if not ok:
+        audit(db, None, "auth.staff_pin_login_failed", "user", name, None, None,
+              ip=ip, store_id=get_store_id())
+        db.commit()
+        raise HTTPException(401, "The name or PIN is not correct. Please try again.")
+    audit(db, user.id, "auth.staff_pin_login", "user", user.id, None, None,
+          ip=ip, store_id=user.store_id)
+    db.commit()
+    session = _issue_session(db, user.id, user.role, user.store_id)
+    return {**session, "role": user.role, "name": user.name}
+
+
+@router.post("/change-password")
+def change_password(
+    body: ChangePasswordIn,
+    request: Request,
+    principal: dict = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
+    """Change the password for the signed-in staff or admin account."""
+    if principal.get("role") not in (ROLE_STAFF, ROLE_MANAGER, ROLE_OWNER, ROLE_SUPER_ADMIN):
+        raise HTTPException(403, "Only staff and admin accounts can change a password here.")
+
+    user = db.query(User).filter(User.id == principal.get("sub"), User.is_active == True).first()  # noqa: E712
+    if not user or not sec.verify_password(body.current_password, user.password_hash):
+        raise HTTPException(400, "The current password is not correct.")
+    if body.current_password == body.new_password:
+        raise HTTPException(400, "Choose a new password different from your current password.")
+
+    user.password_hash = sec.hash_password(body.new_password)
+    audit(
+        db,
+        user.id,
+        "auth.password_changed",
+        "user",
+        user.id,
+        None,
+        None,
+        ip=_client_ip(request),
+        store_id=user.store_id,
+    )
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/refresh")

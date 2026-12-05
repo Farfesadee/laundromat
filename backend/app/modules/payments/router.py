@@ -6,17 +6,19 @@ in person and no fake checkout URL is ever produced.
 """
 from __future__ import annotations
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 import httpx
 
 from app.core.database import get_db
-from app.core.deps import require_role, get_current_principal, audit
+from app.core.deps import require_capability, require_role, get_current_principal, audit
+from app.core.capabilities import CAP_PAYMENTS_COLLECT
 from app.core import security as sec
 from app.core.config import settings
-from app.models import Customer, Order, OrderItem, Payment, WashUnit
+from app.core.email import order_email
+from app.models import Customer, Order, OrderItem, Payment, Service, WashUnit
 from app.queue.service import recompute
 
 router = APIRouter(tags=["payments"])
@@ -43,9 +45,35 @@ def _order_for(db: Session, oid: str, principal: dict) -> Order:
 
 
 def _washes_for(db: Session, o: Order) -> int:
-    first = (db.query(OrderItem).filter(OrderItem.order_id == o.id)
-             .order_by(OrderItem.created_at).first())
-    return max(1, int(first.qty)) if first else 1
+    """Return the number of wash units an order should add to the queue.
+
+    Retail orders contain products only and must never create a wash unit.
+    Wash and drop-off orders always have an OrderItem for the self-service
+    wash service, so the stored quantity is the source of truth.
+    """
+    if o.type == "retail":
+        return 0
+    rows = (
+        db.query(OrderItem, Service)
+        .join(Service, OrderItem.service_id == Service.id)
+        .filter(OrderItem.order_id == o.id, Service.kind.in_(("self_service_wash", "dropoff_wash")))
+        .all()
+    )
+    return sum(int(item.qty) * int(service.washes or 1) for item, service in rows)
+
+
+def _ensure_wash_units(db: Session, o: Order) -> bool:
+    """Open the queue for a paid wash order, once. Retail orders return False."""
+    washes_n = _washes_for(db, o)
+    if washes_n <= 0:
+        return False
+    if db.query(WashUnit).filter(WashUnit.order_id == o.id).count() > 0:
+        return False
+    mx = db.query(func.max(WashUnit.queue_seq)).scalar() or 0
+    for i in range(washes_n):
+        db.add(WashUnit(order_id=o.id, unit_no=f"{o.order_no}-{i + 1}",
+                        queue_seq=int(mx) + 1 + i, status="queued"))
+    return True
 
 
 def _apply_success(db: Session, o: Order, reference: str, amount: int, metadata: dict) -> bool:
@@ -68,12 +96,7 @@ def _apply_success(db: Session, o: Order, reference: str, amount: int, metadata:
                        fee=int(amount * PAYSTACK_FEE_RATE) if amount else 0))
     o.status = "booked"
     o.payment_status = "paid"
-    if db.query(WashUnit).filter(WashUnit.order_id == o.id).count() == 0:
-        n = max(1, int(metadata.get("washes") or _washes_for(db, o)))
-        mx = db.query(func.max(WashUnit.queue_seq)).scalar() or 0
-        for i in range(n):
-            db.add(WashUnit(order_id=o.id, unit_no=f"{o.order_no}-{i + 1}",
-                            queue_seq=int(mx) + 1 + i, status="queued"))
+    _ensure_wash_units(db, o)
     audit(db, "paystack", "payment.confirmed", "order", o.id, None,
           {"reference": reference, "amount": amount})
     db.commit()
@@ -81,25 +104,62 @@ def _apply_success(db: Session, o: Order, reference: str, amount: int, metadata:
     return True
 
 
+PAYMENT_METHODS = ("cash", "transfer", "pos", "paystack_card", "card")
+
+
+def _queue_order_email(background_tasks: BackgroundTasks, db: Session, order: Order) -> None:
+    customer = db.query(Customer).get(order.customer_id) if order.customer_id else None
+    if customer and customer.email:
+        name = customer.preferred_name or customer.first_name or ""
+        background_tasks.add_task(
+            order_email, customer.email, name, int(order.order_no or 0),
+            f"₦{(int(order.total or 0) / 100):,.0f}",
+        )
+
+
 @router.post("/orders/{oid}/payments")
-def record_payment(oid: str, body: dict, db: Session = Depends(get_db), p: dict = Depends(require_role("staff"))):
+def record_payment(oid: str, body: dict, db: Session = Depends(get_db), p: dict = Depends(require_capability(CAP_PAYMENTS_COLLECT))):
     o = db.query(Order).get(oid)
     if not o:
         raise HTTPException(404, "We could not find that order. It may have been removed.")
-    amount = int(body.get("amount", 0))
+    if o.status in ("cancelled", "expired"):
+        raise HTTPException(409, "That order is closed. Payments cannot be recorded against it.")
+    try:
+        amount = int(body.get("amount", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Enter a valid payment amount.")
     if amount <= 0:
         raise HTTPException(400, "Enter an amount greater than zero.")
-    pay = Payment(store_id=o.store_id, order_id=oid, method=body.get("method", "cash"), amount=amount, kind="payment",
+    payments = db.query(Payment).filter(Payment.order_id == oid).all()
+    paid = sum(x.amount for x in payments if x.kind == "payment" and x.status == "confirmed")
+    paid -= sum(x.amount for x in payments if x.kind == "refund" and x.status == "confirmed")
+    balance = max(0, int(o.total) - paid)
+    if balance <= 0:
+        raise HTTPException(409, "This order is already paid in full.")
+    if amount > balance:
+        raise HTTPException(400, f"That is more than the {balance // 100:,} naira balance on this order.")
+    method = (body.get("method") or "cash").strip().lower()
+    if method not in PAYMENT_METHODS:
+        raise HTTPException(400, "Choose cash, transfer, POS, or card.")
+    pay = Payment(store_id=o.store_id, order_id=oid, method=method, amount=amount, kind="payment",
                   status="confirmed", paystack_reference=body.get("paystack_reference"),
+                  bank=(body.get("bank") or "").strip()[:40],
                   recorded_by=p.get("sub", ""))
     db.add(pay)
     db.flush()
-    paid = sum(x.amount for x in db.query(Payment).filter(Payment.order_id == oid, Payment.kind == "payment").all())
-    paid -= sum(x.amount for x in db.query(Payment).filter(Payment.order_id == oid, Payment.kind == "refund").all())
+    paid += amount
     o.payment_status = "paid" if paid >= o.total else ("partial" if paid > 0 else "unpaid")
-    audit(db, p.get("sub"), "payment.record", "order", oid, None, {"method": pay.method, "amount": amount})
+    opened = False
+    if o.payment_status == "paid" and o.status == "pending_payment":
+        o.status = "booked"
+        opened = _ensure_wash_units(db, o)
+    audit(db, p.get("sub"), "payment.record", "order", oid, None,
+          {"method": pay.method, "amount": amount, "payment_status": o.payment_status},
+          body.get("reason", ""), p.get("ip", ""))
     db.commit()
-    return {"ok": True, "payment_status": o.payment_status}
+    if opened:
+        recompute(db)
+    return {"ok": True, "payment_status": o.payment_status, "balance": max(0, int(o.total) - paid)}
 
 
 @router.post("/payments/paystack/initialize")
@@ -164,7 +224,11 @@ def _mark_failed(db: Session, reference: str) -> None:
 
 
 @router.get("/payments/paystack/verify")
-def paystack_verify(reference: str = Query(..., min_length=6), db: Session = Depends(get_db)):
+def paystack_verify(
+    background_tasks: BackgroundTasks,
+    reference: str = Query(..., min_length=6),
+    db: Session = Depends(get_db),
+):
     """Verify a callback reference directly with Paystack. Safe to call twice."""
     key = _paystack_key()
     if not key:
@@ -188,13 +252,19 @@ def paystack_verify(reference: str = Query(..., min_length=6), db: Session = Dep
     if tx.get("status") != "success":
         return {"ok": False, "payment_status": tx.get("status") or "pending",
                 "order_id": o.id, "order_no": o.order_no}
-    _apply_success(db, o, reference, int(tx.get("amount") or 0), tx.get("metadata") or {})
+    changed = _apply_success(db, o, reference, int(tx.get("amount") or 0), tx.get("metadata") or {})
+    if changed:
+        _queue_order_email(background_tasks, db, o)
     return {"ok": True, "order_id": o.id, "order_no": o.order_no,
-            "status": o.status, "payment_status": o.payment_status}
+            "order_type": o.type, "status": o.status, "payment_status": o.payment_status}
 
 
 @router.post("/webhooks/paystack")
-async def paystack_webhook(request: Request, db: Session = Depends(get_db)):
+async def paystack_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     key = _paystack_key()
     if not key:
         raise HTTPException(503, "Card payments are not available right now. Choose pay in store.")
@@ -225,6 +295,8 @@ async def paystack_webhook(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(404, "We could not find the order for that payment.")
 
     changed = _apply_success(db, o, reference, amount, data.get("metadata") or {})
+    if changed:
+        _queue_order_email(background_tasks, db, o)
     return {"ok": True, "duplicate": not changed}
 
 

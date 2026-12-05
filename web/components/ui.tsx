@@ -4,27 +4,12 @@ import { BasketIcon } from './icons';
 
 export function Logo({ light = false }: { light?: boolean }) {
   return (
-    <span className="flex items-center gap-2.5">
-      <span
-        className={`grid h-9 w-9 place-items-center rounded-xl ${
-          light ? 'bg-white text-accent' : 'bg-accent text-white'
-        }`}
-      >
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="4" y="2.5" width="16" height="19" rx="2.2" stroke="currentColor" strokeWidth="1.7" />
-          <circle cx="12" cy="14" r="4.4" stroke="currentColor" strokeWidth="1.7" />
-          <circle cx="12" cy="14" r="1" fill="currentColor" />
-          <path d="M7.5 6.4h3.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-          <circle cx="16.4" cy="6.4" r="0.9" fill="currentColor" />
-        </svg>
-      </span>
-      <span
-        className={`text-[15px] font-semibold tracking-[0.16em] ${
-          light ? 'text-white' : 'text-ink'
-        }`}
-      >
-        LAUNDROMAT
-      </span>
+    <span className="block shrink-0">
+      <img
+        src={light ? '/images/spinease-logo-white.png' : '/images/spinease-logo.png'}
+        alt="SpinEase Laundromat and Cafe"
+        className={`h-9 w-auto object-contain sm:h-11 ${light ? 'max-w-[10rem] sm:max-w-[12rem]' : 'max-w-[10.5rem] sm:max-w-[12.5rem]'}`}
+      />
     </span>
   );
 }

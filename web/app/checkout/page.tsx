@@ -17,6 +17,7 @@ function Inner() {
   const sp = useSearchParams();
   const washes = Number(sp.get('washes') || 2);
   const type = sp.get('type') || 'self_service';
+  const washPackagesParam = sp.get('packages') || '';
   const { user } = useAuth();
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
@@ -24,19 +25,37 @@ function Inner() {
   const [payOnline, setPayOnline] = useState(false);
   const [method, setMethod] = useState(PAY_IN_STORE[0]);
   const [washPrice, setWashPrice] = useState(0);
+  const [washPackages, setWashPackages] = useState<any[]>([]);
+  const [catalogue, setCatalogue] = useState<any[]>([]);
+  const [promos, setPromos] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState<any>(null);
 
+  const addons = useMemo(
+    () =>
+      (sp.get('addons') || '')
+        .split(',')
+        .map((pair) => {
+          const [serviceId, qty] = pair.split(':');
+          return { service_id: serviceId, qty: Number(qty) || 0 };
+        })
+        .filter((item) => item.service_id && item.qty > 0),
+    [sp],
+  );
+
   useEffect(() => {
     api.services().then(s => {
+      setCatalogue(s);
       const w = s.find(x => x.kind === 'self_service_wash');
       if (w) setWashPrice(w.unit_price);
     }).catch(() => {});
+    api.get<{ packages: any[] }>('/store/packages').then(d => setWashPackages(d.packages || [])).catch(() => {});
     api.storeStatus().then(s => {
       setPayOnline(Boolean(s.payments_online));
       if (s.payments_online) setMethod(CARD);
     }).catch(() => {});
+    api.storePromos().then(setPromos).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -50,7 +69,44 @@ function Inner() {
 
   const methods = payOnline ? [CARD, ...PAY_IN_STORE] : PAY_IN_STORE;
 
-  const total = useMemo(() => washes * washPrice, [washes, washPrice]);
+  const addonLines = useMemo(
+    () =>
+      addons.map((item) => {
+        const service = catalogue.find((row) => row.id === item.service_id);
+        return {
+          ...item,
+          name: service?.name || 'Extra',
+          unit_price: service?.unit_price || 0,
+          line_total: (service?.unit_price || 0) * item.qty,
+        };
+      }),
+    [addons, catalogue],
+  );
+
+  const washLines = useMemo(
+    () =>
+      washPackagesParam
+        .split(',')
+        .map((pair) => {
+          const [serviceId, qty] = pair.split(':');
+          const pkg = washPackages.find((row) => row.id === serviceId);
+          const quantity = Number(qty) || 0;
+          return pkg && quantity > 0
+            ? { service_id: pkg.id, qty: quantity, name: pkg.name, line_total: pkg.unit_price * quantity }
+            : null;
+        })
+        .filter((item): item is { service_id: string; qty: number; name: string; line_total: number } => item !== null),
+    [washPackagesParam, washPackages],
+  );
+
+  const washTotal = washLines.length
+    ? washLines.reduce((sum, item) => sum + item.line_total, 0)
+    : washes * washPrice;
+
+  const total = useMemo(
+    () => washTotal + addonLines.reduce((sum, item) => sum + item.line_total, 0),
+    [washTotal, addonLines],
+  );
 
   async function pay() {
     setBusy(true); setError('');
@@ -59,6 +115,8 @@ function Inner() {
       const order = await api.post<any>('/orders', {
         phone: phone || undefined, preferred_name: name || undefined, email: email || undefined,
         washes, type, channel: card ? 'online' : 'in_store',
+        wash_packages: washLines.map(({ service_id, qty }) => ({ service_id, qty })),
+        items: addons,
       }, tokens.get());
       if (card) {
         const init = await api.post<any>('/payments/paystack/initialize',
@@ -78,8 +136,30 @@ function Inner() {
       <Steps steps={['Washes', 'Extras', 'Pay', 'Track']} current={2} />
       <div className="card space-y-3">
         <div className="rounded-xl bg-slate-50 p-3 text-sm">
-          <p>Self-service washes × {washes} <span className="text-slate-400">·</span> <b>{kobo(total)}</b></p>
-          <p className="font-extrabold mt-1">Total {kobo(total)}</p>
+          {washLines.length ? washLines.map((item) => (
+            <p key={item.service_id}>{item.qty} × {item.name} <span className="text-slate-400">·</span> <b>{kobo(item.line_total)}</b></p>
+          )) : (
+            <p>{type === 'dropoff' ? 'Drop-off' : 'Self-service'} washes × {washes} <span className="text-slate-400">·</span> <b>{kobo(washes * washPrice)}</b></p>
+          )}
+          {addonLines.map((item) => (
+            <p key={item.service_id} className="mt-1 text-slate-600">
+              {item.qty} × {item.name} <span className="text-slate-400">·</span> <b>{kobo(item.line_total)}</b>
+            </p>
+          ))}
+          {promos.length > 0 && (
+            <div className="mt-3 rounded-xl bg-accent-soft p-3 text-accent">
+              <p className="font-semibold">{promos[0].name}</p>
+              <p className="text-xs">Running now: {promos[0].percent} percent off. The final amount is confirmed when the order is placed.</p>
+            </div>
+          )}
+          <p className="font-extrabold mt-1">Estimated total {kobo(total)}</p>
+          {done && (
+            <div className="mt-2 rounded-xl bg-accent-soft p-3 text-accent">
+              {done.promo_kobo > 0 && <p>Promo: {kobo(done.promo_kobo)} off</p>}
+              {done.loyalty_kobo > 0 && <p>Free washes: {kobo(done.loyalty_kobo)} off</p>}
+              <p className="font-semibold">Order total {kobo(done.total)}</p>
+            </div>
+          )}
         </div>
         <div className="grid gap-3">
           <div><p className="label mb-1">Your name</p><input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="In-store name" /></div>

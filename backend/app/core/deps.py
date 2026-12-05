@@ -6,6 +6,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.capabilities import CAPABILITY_IDS, FULL_ACCESS_ROLES, has_capability
 from app.core.constants import ROLE_RANK
 from app.core.database import get_db
 from app.core.security import decode_token
@@ -42,15 +43,17 @@ def get_current_principal(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Your session has ended. Please sign in again.",
         )
-    sub, role = data.get("sub", ""), data.get("role", "customer")
-    # Load the principal from the DB so deactivated accounts lose access immediately.
+    sub, token_role = data.get("sub", ""), data.get("role", "customer")
+    # Load the principal from the DB so deactivated accounts lose access immediately
+    # and role changes take effect without waiting for the old token to expire.
     active = False
     name = ""
-    if role in ("staff", "manager", "owner", "super_admin"):
+    role = token_role
+    if token_role in ("staff", "manager", "owner", "super_admin"):
         u = db.query(User).filter(User.id == sub).first()
         if u and u.is_active:
-            active, name = True, u.name
-    elif role == "customer":
+            active, name, role = True, u.name, u.role
+    elif token_role == "customer":
         c = db.query(Customer).filter(Customer.id == sub).first()
         active, name = (c is not None), (c.preferred_name if c else "")
     else:
@@ -70,6 +73,28 @@ def require_role(*roles: str):
         if ROLE_RANK.get(principal.get("role", "customer"), 0) < want:
             raise HTTPException(403, detail="You do not have access to that.")
         return principal
+
+    return _dep
+
+
+def require_capability(capability: str):
+    """Allow owners, super admins, managers, or staff with an explicit grant."""
+    if capability not in CAPABILITY_IDS:
+        raise RuntimeError(f"Unknown capability: {capability}")
+
+    def _dep(
+        principal: dict = Depends(get_current_principal),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        role = principal.get("role", "customer")
+        if role in FULL_ACCESS_ROLES:
+            return principal
+        if role == "staff" and has_capability(db, principal.get("sub", ""), capability):
+            return principal
+        raise HTTPException(
+            403,
+            detail="You do not have access to that yet. Ask the store owner to grant it to your staff account.",
+        )
 
     return _dep
 

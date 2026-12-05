@@ -32,6 +32,14 @@ class Settings:
     GOOGLE_CLIENT_ID: str = _env("GOOGLE_CLIENT_ID", "")
     GOOGLE_CLIENT_SECRET: str = _env("GOOGLE_CLIENT_SECRET", "")
     GOOGLE_REDIRECT_URI: str = _env("GOOGLE_REDIRECT_URI", "")
+    PAYSTACK_PUBLIC_KEY: str = _env("PAYSTACK_PUBLIC_KEY", "")
+    SMTP_HOST: str = _env("SMTP_HOST", "")
+    SMTP_PORT: int = _env_int("SMTP_PORT", 587)
+    SMTP_USER: str = _env("SMTP_USER", "")
+    SMTP_PASSWORD: str = _env("SMTP_PASSWORD", "")
+    SMTP_FROM: str = _env("SMTP_FROM", "SpinEase <noreply@spineaselaundry.com>")
+    SMTP_USE_TLS: bool = _env("SMTP_USE_TLS", "true").lower() in ("1", "true", "yes")
+    EMAIL_ENABLED: bool = _env("EMAIL_ENABLED", "false").lower() in ("1", "true", "yes")
     SMS_ENABLED: bool = _env("SMS_ENABLED", "false").lower() in ("1", "true", "yes")
     STORE_TIMEZONE: str = _env("STORE_TIMEZONE", "Africa/Lagos")
     STORE_ID: str = _env("STORE_ID", "store-1")
@@ -70,6 +78,16 @@ class Settings:
     @property
     def is_local(self) -> bool:
         return self.APP_ENV == "local"
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(
+            self.EMAIL_ENABLED
+            and self.SMTP_HOST
+            and self.SMTP_USER
+            and self.SMTP_PASSWORD
+            and self.SMTP_FROM
+        )
 
     @property
     def paystack_configured(self) -> bool:

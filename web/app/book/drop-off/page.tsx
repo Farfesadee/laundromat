@@ -1,28 +1,91 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { PageHeader, Steps } from '../../../components/ui';
+import { ApiError, api, kobo } from '../../../lib/api';
+import { ErrorBox, PageHeader, Steps } from '../../../components/ui';
 import { BackLink } from '../../../components/back-link';
 
+type Package = { id: string; kind: string; name: string; washes: number; unit_price: number };
+
 export default function DropOff() {
-  const [n, setN] = useState(3);
+  const [packages, setPackages] = useState<Package[]>([]);
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    api.get<{ packages: Package[] }>('/store/packages')
+      .then((data) => {
+        if (!live) return;
+        const list = data.packages.filter((p) => p.kind === 'dropoff_wash' && p.washes >= 1).sort((a, b) => a.washes - b.washes);
+        setPackages(list);
+        setCart(Object.fromEntries(list.map((p) => [p.id, 0])));
+      })
+      .catch((e: ApiError) => live && setError(e.message));
+    return () => { live = false; };
+  }, []);
+
+  const totalWashes = packages.reduce((sum, p) => sum + p.washes * (cart[p.id] || 0), 0);
+  const totalPrice = packages.reduce((sum, p) => sum + p.unit_price * (cart[p.id] || 0), 0);
+  const qs = packages
+    .filter((p) => (cart[p.id] || 0) > 0)
+    .map((p) => `${p.id}:${cart[p.id]}`)
+    .join(',');
+
   return (
-    <div className="max-w-md mx-auto">
+    <div className="mx-auto max-w-md">
       <BackLink href="/book" label="Back to services" />
-      <PageHeader kicker="Drop-off" title="How many loads?" sub="We wash, dry and fold. You get a ready time and a pickup alert." />
+      <PageHeader kicker="Drop-off" title="How many washes?" sub="Mix as many drop-off packages as you need. We wash, dry and fold." />
       <Steps steps={['Loads', 'Details', 'Pay', 'Pickup']} current={0} />
-      <div className="card text-center">
-        <div className="flex items-center justify-center gap-5 my-2">
-          <button className="btn !w-12 !rounded-full" onClick={() => setN(Math.max(1, n - 1))} aria-label="fewer">−</button>
-          <span className="text-5xl font-extrabold">{n}</span>
-          <button className="btn !w-12 !rounded-full" onClick={() => setN(n + 1)} aria-label="more">+</button>
+      <div className="card mt-4">
+        {error && <ErrorBox message={error} retry={() => window.location.reload()} />}
+        <div className="space-y-3">
+          {packages.map((p) => (
+            <div key={p.id} className="flex items-center justify-between gap-3 rounded-xl border border-line p-4">
+              <div>
+                <p className="font-semibold text-ink">{p.name}</p>
+                <p className="text-sm text-muted">{kobo(p.unit_price)}</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  className="btn !h-10 !w-10 !rounded-full !p-0"
+                  aria-label={`One less ${p.name}`}
+                  onClick={() => setCart((c) => ({ ...c, [p.id]: Math.max(0, (c[p.id] || 0) - 1) }))}
+                >
+                  −
+                </button>
+                <b className="w-6 text-center text-xl">{cart[p.id] || 0}</b>
+                <button
+                  type="button"
+                  className="btn !h-10 !w-10 !rounded-full !p-0"
+                  aria-label={`One more ${p.name}`}
+                  onClick={() => setCart((c) => ({ ...c, [p.id]: Math.min(20, (c[p.id] || 0) + 1) }))}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
-        <div className="rounded-2xl bg-slate-50 border mt-4 p-4">
-          <p className="label">Estimated ready</p>
-          <p className="text-2xl font-extrabold">Today, late afternoon</p>
-          <p className="text-xs text-slate-500">Exact time confirmed at the counter.</p>
-        </div>
-        <Link className="btn w-full mt-4" href={`/checkout?washes=${n}&type=dropoff`}>Continue</Link>
+
+        {totalWashes > 0 && (
+          <div className="mt-4 rounded-xl border border-line bg-paper p-4 text-center">
+            <p className="text-sm font-semibold text-ink">
+              {totalWashes} wash{totalWashes === 1 ? '' : 'es'} · {kobo(totalPrice)}
+            </p>
+            <p className="label mt-3">Estimated ready</p>
+            <p className="text-2xl font-semibold text-ink">Today, late afternoon</p>
+            <p className="text-xs text-muted">Exact time confirmed at the counter.</p>
+          </div>
+        )}
+
+        <Link
+          className={`btn mt-4 w-full ${totalWashes === 0 ? 'pointer-events-none opacity-50' : ''}`}
+          href={`/checkout?packages=${encodeURIComponent(qs)}&type=dropoff&washes=${totalWashes}`}
+        >
+          Continue
+        </Link>
       </div>
     </div>
   );

@@ -11,11 +11,19 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core import security as sec
+from app.core.capabilities import (
+    CAPABILITY_CATALOG,
+    CAPABILITY_IDS,
+    effective_capabilities,
+    granted_capabilities,
+    normalize_capabilities,
+    set_capabilities,
+)
 from app.core.config import settings
 from app.core.constants import (
     DEFAULTS,
@@ -23,26 +31,49 @@ from app.core.constants import (
     MACHINE_STATUSES,
     ORDER_STATUSES,
     ROLE_SUPER_ADMIN,
+    WASH_SERVICE_KINDS,
 )
 from app.core.database import get_db
-from app.core.deps import audit, require_role
+from app.core.deps import audit, get_current_principal, require_role
 from app.models import (
     AuditLog,
+    CareLog,
     Customer,
     Machine,
+    MachineEvent,
     Notification,
     OperatingDay,
     Order,
     OrderItem,
     Payment,
+    PriceChange,
     Service,
     Setting,
     User,
     WashUnit,
 )
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+def _super_admin_for_writes(
+    request: Request,
+    principal: dict = Depends(get_current_principal),
+) -> dict:
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        if principal.get("role") != ROLE_SUPER_ADMIN:
+            raise HTTPException(403, "Only a super admin can make changes.")
+    return principal
+
+
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(_super_admin_for_writes)])
 Admin = Depends(require_role("owner"))
+
+
+def _require_super_admin(p: dict = Depends(get_current_principal)) -> dict:
+    if p.get("role") != ROLE_SUPER_ADMIN:
+        raise HTTPException(403, "Only a super admin can make this change.")
+    return p
+
+
+SuperAdmin = Depends(_require_super_admin)
 
 _SETTING_LIMITS = {
     "wash_minutes": (5, 180),
@@ -493,20 +524,30 @@ def update_customer(cid: str, body: dict, db: Session = Depends(get_db), p: dict
     return {"ok": True}
 
 
+@router.get("/capabilities")
+def capability_catalog(_p: dict = Admin):
+    return list(CAPABILITY_CATALOG)
+
+
 @router.get("/team")
 def team(db: Session = Depends(get_db), _p: dict = Admin):
-    return [
-        {
-            "id": u.id,
-            "email": u.email,
-            "name": u.name,
-            "role": u.role,
-            "active": u.is_active,
-            "created_at": u.created_at,
-            "has_pin": bool(u.pin_hash),
-        }
-        for u in db.query(User).order_by(User.created_at).all()
-    ]
+    out = []
+    for u in db.query(User).order_by(User.created_at).all():
+        out.append(
+            {
+                "id": u.id,
+                "email": u.email,
+                "name": u.name,
+                "role": u.role,
+                "active": u.is_active,
+                "created_at": u.created_at,
+                "has_pin": bool(u.pin_hash),
+                "capabilities": effective_capabilities(db, u),
+                "granted_capabilities": granted_capabilities(db, u.id),
+                "full_access": u.role in ("manager", "owner", ROLE_SUPER_ADMIN),
+            }
+        )
+    return out
 
 
 def _allowed_roles(actor_role: str) -> set[str]:
@@ -541,9 +582,15 @@ def create_team_member(body: dict, db: Session = Depends(get_db), p: dict = Admi
         pin_hash=sec.hash_pin(pin) if pin else "",
     )
     db.add(u)
-    audit(db, p.get("sub"), "user.create", "user", email, None, {"role": role})
+    db.flush()
+    requested = normalize_capabilities(body.get("capabilities") or [])
+    if role == "staff":
+        set_capabilities(db, u.id, requested, granted_by=p.get("sub", ""))
+    audit(db, p.get("sub"), "user.create", "user", email, None,
+          {"role": role, "capabilities": requested if role == "staff" else "full_access"})
     db.commit()
-    return {"id": u.id, "email": u.email, "role": u.role}
+    return {"id": u.id, "email": u.email, "role": u.role,
+            "capabilities": effective_capabilities(db, u)}
 
 
 @router.patch("/team/{uid}")
@@ -551,7 +598,19 @@ def update_team_member(uid: str, body: dict, db: Session = Depends(get_db), p: d
     u = db.query(User).get(uid)
     if not u:
         raise HTTPException(404, "We could not find that team member. They may have been removed.")
-    before = {"name": u.name, "role": u.role, "active": u.is_active}
+    before = {
+        "name": u.name,
+        "role": u.role,
+        "active": u.is_active,
+        "capabilities": granted_capabilities(db, u.id),
+    }
+    raw_caps = body.get("capabilities")
+    if raw_caps is not None:
+        if not isinstance(raw_caps, list):
+            raise HTTPException(400, "Choose the staff permissions to grant.")
+        unknown = [str(c) for c in raw_caps if str(c) not in CAPABILITY_IDS]
+        if unknown:
+            raise HTTPException(400, "One of those staff permissions is not recognized. Please refresh and try again.")
     is_self = uid == p.get("sub")
     role = (body.get("role") or u.role).strip()
     if not is_self and role not in _allowed_roles(p.get("role", "")):
@@ -573,6 +632,7 @@ def update_team_member(uid: str, body: dict, db: Session = Depends(get_db), p: d
         )
         if remaining == 0:
             raise HTTPException(400, "Keep at least one active owner account.")
+    capabilities_changed = False
     if "name" in body:
         u.name = (body.get("name") or "").strip()[:80]
     if "role" in body:
@@ -586,9 +646,32 @@ def update_team_member(uid: str, body: dict, db: Session = Depends(get_db), p: d
         if pin and (not pin.isdigit() or len(pin) != 4):
             raise HTTPException(400, "Your PIN should be exactly 4 digits.")
         u.pin_hash = sec.hash_pin(pin) if pin else ""
-    audit(db, p.get("sub"), "user.update", "user", uid, before, {"role": u.role, "active": u.is_active})
+    if u.role == "staff" and (raw_caps is not None or before["role"] != "staff"):
+        desired = normalize_capabilities(raw_caps or [])
+        set_capabilities(db, u.id, desired, granted_by=p.get("sub", ""))
+        capabilities_changed = sorted(desired) != sorted(before["capabilities"] or [])
+    elif u.role != "staff" and before["capabilities"]:
+        set_capabilities(db, u.id, [], granted_by=p.get("sub", ""))
+        capabilities_changed = True
+    after = {
+        "role": u.role,
+        "active": u.is_active,
+        "capabilities": granted_capabilities(db, u.id) if u.role == "staff" else "full_access",
+    }
+    audit(db, p.get("sub"), "user.update", "user", uid, before, after)
+    if capabilities_changed:
+        audit(
+            db,
+            p.get("sub"),
+            "staff.capabilities",
+            "user",
+            uid,
+            {"capabilities": before["capabilities"]},
+            {"capabilities": after["capabilities"]},
+            "Staff permissions updated",
+        )
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "capabilities": effective_capabilities(db, u)}
 
 
 @router.get("/services")
@@ -643,6 +726,7 @@ def update_service(sid: str, body: dict, db: Session = Depends(get_db), p: dict 
     if "kind" in body:
         s.kind = (body.get("kind") or s.kind).strip()[:40]
     if "unit_price" in body:
+        _require_super_admin(p)
         try:
             s.unit_price = int(body["unit_price"])
         except (TypeError, ValueError):
@@ -651,9 +735,54 @@ def update_service(sid: str, body: dict, db: Session = Depends(get_db), p: dict 
             raise HTTPException(400, "The price cannot be negative.")
     if "is_active" in body:
         s.is_active = bool(body["is_active"])
+    if int(before["unit_price"]) != int(s.unit_price):
+        db.add(PriceChange(store_id=settings.STORE_ID, entity_type="service", entity_id=s.id,
+                           old_kobo=int(before["unit_price"]), new_kobo=int(s.unit_price),
+                           changed_by=p.get("sub", "")))
     audit(db, p.get("sub"), "service.update", "service", sid, before, body)
     db.commit()
     return {"ok": True}
+
+
+@router.delete("/services/{sid}")
+def delete_service(sid: str, db: Session = Depends(get_db), p: dict = SuperAdmin):
+    """Delete a product without breaking the orders that already sold it.
+
+    Booking services are protected because the wash and drop-off flows depend
+    on them. A product that has never been sold is removed permanently. A
+    product with order history is hidden instead, so old receipts keep their
+    name and price.
+    """
+    s = db.query(Service).get(sid)
+    if not s:
+        raise HTTPException(404, "We could not find that service. It may have been removed.")
+    if s.kind in WASH_SERVICE_KINDS:
+        raise HTTPException(
+            400,
+            "This is a booking service. Edit its price or hide it instead of deleting it.",
+        )
+    sold = db.query(OrderItem).filter(OrderItem.service_id == sid).count()
+    before = {
+        "name": s.name,
+        "kind": s.kind,
+        "unit_price": s.unit_price,
+        "is_active": s.is_active,
+    }
+    if sold:
+        s.is_active = False
+    else:
+        db.delete(s)
+    audit(
+        db,
+        p.get("sub"),
+        "service.delete",
+        "service",
+        sid,
+        before,
+        {"archived": bool(sold), "order_items": sold},
+    )
+    db.commit()
+    return {"ok": True, "archived": bool(sold), "order_items": sold}
 
 
 @router.get("/machines")
@@ -728,6 +857,39 @@ def update_machine(mid: str, body: dict, db: Session = Depends(get_db), p: dict 
             m.current_wash_unit_id = None
             m.busy_until = None
     audit(db, p.get("sub"), "machine.update", "machine", mid, before, body, body.get("reason", ""))
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/machines/{mid}")
+def delete_machine(mid: str, db: Session = Depends(get_db), p: dict = Admin):
+    _require_super_admin(p)
+    m = db.query(Machine).get(mid)
+    if not m:
+        raise HTTPException(404, "We could not find that machine. It may have been removed.")
+    active = (
+        db.query(WashUnit)
+        .filter(
+            or_(WashUnit.washer_id == mid, WashUnit.dryer_id == mid),
+            WashUnit.status.notin_(("collected", "cancelled", "skipped", "error")),
+        )
+        .count()
+    )
+    if m.current_wash_unit_id or m.status == "running" or active:
+        raise HTTPException(409, "This machine has work in progress. Finish or move the load before removing it.")
+    before = {"label": m.label, "kind": m.kind, "status": m.status}
+    # Keep past wash records but drop the link to a machine that no longer exists.
+    for unit in db.query(WashUnit).filter(
+        or_(WashUnit.washer_id == mid, WashUnit.dryer_id == mid)
+    ).all():
+        if unit.washer_id == mid:
+            unit.washer_id = None
+        if unit.dryer_id == mid:
+            unit.dryer_id = None
+    db.query(MachineEvent).filter(MachineEvent.machine_id == mid).delete(synchronize_session=False)
+    db.query(CareLog).filter(CareLog.machine_id == mid).delete(synchronize_session=False)
+    db.delete(m)
+    audit(db, p.get("sub"), "machine.delete", "machine", mid, before, None, "Removed from the floor roster")
     db.commit()
     return {"ok": True}
 
@@ -857,7 +1019,7 @@ def audit_log(
     actor: str = "",
     limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(get_db),
-    _p: dict = Admin,
+    _p: dict = SuperAdmin,
 ):
     query = db.query(AuditLog)
     if action:

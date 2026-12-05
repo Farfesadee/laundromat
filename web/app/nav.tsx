@@ -1,20 +1,24 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '../lib/auth';
 import { Logo } from '../components/ui';
 import { CloseIcon, MenuIcon } from '../components/icons';
+import { SignOutButton } from '../components/confirm';
 
 const LINKS = [
-  { href: '/#services', label: 'Services' },
-  { href: '/#how-it-works', label: 'How it works' },
-  { href: '/#live', label: 'Live queue' },
-  { href: '/staff/login', label: 'For teams' },
+  { href: '/#offer', label: 'What we offer' },
+  { href: '/#prices', label: 'Prices' },
+  { href: '/#how', label: 'How it works' },
+  { href: '/#visit', label: 'Visit' },
 ];
 
 export function Nav() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const pathname = usePathname() || '';
+  const authPage = pathname === '/login' || pathname === '/register';
 
   const dashboard =
     user?.role === 'owner' || user?.role === 'super_admin'
@@ -26,9 +30,9 @@ export function Nav() {
   const close = () => setOpen(false);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur">
+    <header className="sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:h-20 sm:px-6">
-        <Link href="/" onClick={close} aria-label="LAUNDROMAT home" className="shrink-0">
+        <Link href="/" onClick={close} aria-label="SpinEase Laundromat & Café home" className="shrink-0">
           <Logo />
         </Link>
 
@@ -40,7 +44,7 @@ export function Nav() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-4 sm:flex">
+        {!authPage && <div className="flex items-center gap-2 sm:gap-4">
           {user ? (
             <>
               {dashboard && (
@@ -58,21 +62,19 @@ export function Nav() {
                 My bookings
               </Link>
               <span className="hidden max-w-[12rem] truncate text-sm text-muted lg:inline">{name}</span>
-              <button onClick={logout} className="btn btn-ghost btn-sm">
-                Sign out
-              </button>
+              <SignOutButton className="btn btn-ghost btn-sm" />
             </>
           ) : (
             <>
-              <Link href="/login" className="text-sm font-semibold text-ink transition hover:text-accent">
-                Sign in
+              <Link href="/login" className="whitespace-nowrap text-xs font-medium text-ink transition hover:text-accent sm:text-sm">
+                Log in
               </Link>
-              <Link href="/register" className="btn btn-sm">
-                Create account
+              <Link href="/register" className="inline-flex min-h-9 items-center justify-center whitespace-nowrap rounded-full bg-brass px-3 text-xs font-medium text-white transition hover:bg-[#e85f00] sm:min-h-10 sm:px-5 sm:text-sm">
+                Sign up
               </Link>
             </>
           )}
-        </div>
+        </div>}
 
         <button
           type="button"
@@ -101,38 +103,19 @@ export function Nav() {
               ))}
             </nav>
 
-            <div className="mt-4 flex flex-col gap-2 sm:hidden">
-              {user ? (
-                <>
-                  {dashboard && (
-                    <Link href={dashboard} onClick={close} className="btn btn-ghost">
-                      Dashboard
-                    </Link>
-                  )}
-                  <Link href="/orders" onClick={close} className="btn btn-ghost">
-                    My bookings
+            {!authPage && user && (
+              <div className="mt-4 flex flex-col gap-2 sm:hidden">
+                {dashboard && (
+                  <Link href={dashboard} onClick={close} className="btn btn-ghost">
+                    Dashboard
                   </Link>
-                  <button
-                    onClick={() => {
-                      close();
-                      logout();
-                    }}
-                    className="btn"
-                  >
-                    Sign out
-                  </button>
-                </>
-              ) : (
-                <>
-                  <Link href="/login" onClick={close} className="btn btn-ghost">
-                    Sign in
-                  </Link>
-                  <Link href="/register" onClick={close} className="btn">
-                    Create account
-                  </Link>
-                </>
-              )}
-            </div>
+                )}
+                <Link href="/orders" onClick={close} className="btn btn-ghost">
+                  My bookings
+                </Link>
+                <SignOutButton className="btn" onBeforeAsk={close} />
+              </div>
+            )}
           </div>
         </div>
       )}

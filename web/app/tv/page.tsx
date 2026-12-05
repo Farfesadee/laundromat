@@ -2,6 +2,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { api } from '../../lib/api';
+import { Logo } from '../../components/ui';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,7 +72,10 @@ function Inner() {
     <div className="rounded-3xl overflow-hidden bg-[#070d22] text-white p-6 md:p-8 grid md:grid-cols-[1.4fr_1fr] gap-8 min-h-[70vh]">
       <div>
         <div className="flex items-center justify-between">
-          <p className="font-extrabold text-xl tracking-tight">LAUNDROMAT <span className="text-[11px] font-medium text-[#b8dde0] tracking-[.2em]">WASH · DRY · RELAX</span></p>
+          <div className="flex items-center gap-3">
+            <Logo />
+            <span className="text-[11px] font-medium tracking-[.2em] text-[#b8dde0]">WASH · DRY · RELAX</span>
+          </div>
           <p className="text-[#9fd3d6] text-sm tabular-nums">{clock}</p>
         </div>
         <div className="mt-5"><Board rows={q.now_serving} title="NOW SERVING" tone="text-[#d9b98a]" /></div>

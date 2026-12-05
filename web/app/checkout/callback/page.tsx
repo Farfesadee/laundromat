@@ -12,6 +12,7 @@ function Inner() {
   const reference = sp.get('reference') || sp.get('trxref') || '';
   const [state, setState] = useState<'checking' | 'paid' | 'pending' | 'error'>('checking');
   const [message, setMessage] = useState('');
+  const [retail, setRetail] = useState(false);
 
   useEffect(() => {
     if (!reference) {
@@ -24,8 +25,19 @@ function Inner() {
       try {
         const r = await api.get<any>(`/payments/paystack/verify?reference=${encodeURIComponent(reference)}`);
         if (cancelled) return;
-        if (r.ok) { setState('paid'); setMessage(`Order #${r.order_no} is confirmed and in the queue.`); }
-        else { setState('pending'); setMessage('Payment is not confirmed yet. This page updates as soon as Paystack confirms it.'); }
+        if (r.ok) {
+          const isRetail = r.order_type === 'retail';
+          setRetail(isRetail);
+          setState('paid');
+          setMessage(
+            isRetail
+              ? `Order #${r.order_no} is confirmed. Collect it at the counter.`
+              : `Order #${r.order_no} is confirmed and in the queue.`,
+          );
+        } else {
+          setState('pending');
+          setMessage('Payment is not confirmed yet. This page updates as soon as Paystack confirms it.');
+        }
       } catch (e) {
         if (cancelled) return;
         setState('error');
@@ -52,8 +64,15 @@ function Inner() {
         <p className="text-sm mt-1">{message}</p>
         {reference && <p className="text-[11px] text-slate-400 mt-2">Reference {reference}</p>}
         <div className="flex gap-2 mt-4">
-          <Link className="btn flex-1" href="/orders">Track my washes</Link>
-          <Link className="btn flex-1 !bg-slate-200 !text-slate-700" href="/book">Book another</Link>
+          <Link className="btn flex-1" href="/orders">
+            {retail ? 'View my orders' : 'Track my washes'}
+          </Link>
+          <Link
+            className="btn flex-1 !bg-slate-200 !text-slate-700"
+            href={retail ? '/store' : '/book'}
+          >
+            {retail ? 'Back to store' : 'Book another'}
+          </Link>
         </div>
       </div>
     </div>

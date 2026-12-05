@@ -19,6 +19,11 @@ ROLE_RANK = {
     ROLE_SUPER_ADMIN: 4,
 }
 
+# --- services / storefront ---
+WASH_SERVICE_KINDS = ("self_service_wash", "dropoff_wash")
+STORE_SERVICE_KINDS = ("coffee", "drink", "retail", "other")
+MAX_STORE_ITEM_QTY = 50
+
 # --- orders / wash units / machines ---
 ORDER_STATUSES = ("pending_payment", "booked", "checked_in", "in_progress", "ready", "collected", "cancelled", "expired")
 WASH_STATUSES = ("queued", "grace", "washing", "wash_done", "drying", "ready", "collected", "skipped", "error", "cancelled")

@@ -1,9 +1,9 @@
 """All operational tables. Money in kobo (BIGINT). store_id on every row."""
 from __future__ import annotations
 import uuid
-from datetime import datetime, timezone
-from sqlalchemy import (BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer,
-                        JSON, String, Text, UniqueConstraint, func)
+from datetime import date, datetime, timezone
+from sqlalchemy import (BigInteger, Boolean, Column, Date, DateTime, ForeignKey, Index,
+                        Integer, JSON, String, Text, UniqueConstraint, func)
 from app.core.database import Base
 
 
@@ -38,6 +38,7 @@ class Customer(Base):
     registered_via = Column(String, default="in_store")
     registered_by_user_id = Column(String, default="")
     phone_verified_at = Column(DateTime, nullable=True)
+    marketing_opt_in = Column(Boolean, default=False)
     segment = Column(String, default="new")
     created_at = Column(DateTime, default=now)
     updated_at = Column(DateTime, default=now, onupdate=now)
@@ -68,6 +69,23 @@ class User(Base):
     created_at = Column(DateTime, default=now)
     updated_at = Column(DateTime, default=now, onupdate=now)
 
+class StaffPermission(Base):
+    """Operational capabilities granted to an individual staff account.
+
+    Owners, super admins and managers have every capability implicitly, so rows
+    are only written for role=staff. Keeping grants in their own table means the
+    column can be added to an existing production database with create_all.
+    """
+    __tablename__ = "staff_permissions"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    user_id = Column(String, ForeignKey("users.id"), index=True)
+    capability = Column(String, index=True)
+    granted_by = Column(String, default="")
+    created_at = Column(DateTime, default=now)
+    __table_args__ = (UniqueConstraint("user_id", "capability", name="uq_staff_capability"),)
+
+
 class OperatingDay(Base):
     __tablename__ = "operating_days"
     id = Column(String, primary_key=True, default=uid)
@@ -83,6 +101,19 @@ class OperatingDay(Base):
     updated_at = Column(DateTime, default=now, onupdate=now)
     __table_args__ = (UniqueConstraint("store_id", "date", name="uq_day"),)
 
+class StoreHours(Base):
+    __tablename__ = "store_hours"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    weekday = Column(Integer, default=0)  # 0 is Monday, 6 is Sunday
+    queue_opens_at = Column(String, default="07:00")
+    washes_start_at = Column(String, default="09:00")
+    closes_at = Column(String, default="21:00")
+    created_at = Column(DateTime, default=now)
+    updated_at = Column(DateTime, default=now, onupdate=now)
+    __table_args__ = (UniqueConstraint("store_id", "weekday", name="uq_hours"),)
+
+
 class Service(Base):
     __tablename__ = "services"
     id = Column(String, primary_key=True, default=uid)
@@ -90,6 +121,7 @@ class Service(Base):
     kind = Column(String, default="self_service_wash")
     name = Column(String, default="")
     unit_price = Column(BigInteger, default=default_wash_price)
+    washes = Column(Integer, default=1)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=now)
     updated_at = Column(DateTime, default=now, onupdate=now)
@@ -106,6 +138,10 @@ class Order(Base):
     status = Column(String, default="booked", index=True)
     subtotal = Column(BigInteger, default=0)
     discount = Column(BigInteger, default=0)
+    loyalty_washes = Column(Integer, default=0)
+    loyalty_kobo = Column(BigInteger, default=0)
+    promo_kobo = Column(BigInteger, default=0)
+    promo_id = Column(String, nullable=True)
     total = Column(BigInteger, default=0)
     payment_status = Column(String, default="unpaid")
     checked_in_at = Column(DateTime, nullable=True)
@@ -191,6 +227,7 @@ class Payment(Base):
     store_id = Column(String, default=default_store_id, index=True)
     order_id = Column(String, ForeignKey("orders.id"), index=True)
     method = Column(String, default="cash", index=True)
+    bank = Column(String, default="")  # bank app used for POS or transfer
     amount = Column(BigInteger, default=0)
     kind = Column(String, default="payment")  # payment|refund
     status = Column(String, default="confirmed")
@@ -280,6 +317,17 @@ class LoginCode(Base):
     created_at = Column(DateTime, default=now)
 
 
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    customer_id = Column(String, ForeignKey("customers.id"), index=True)
+    token_hash = Column(String, unique=True, index=True)
+    expires_at = Column(DateTime, default=now)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=now)
+
+
 class RefreshToken(Base):
     """Server-side refresh-token registry for rotation + revocation."""
     __tablename__ = "refresh_tokens"
@@ -315,3 +363,188 @@ class LoginAttempt(Base):
     success = Column(Boolean, default=False)
     ip = Column(String, default="")
     created_at = Column(DateTime, default=now)
+
+
+# --- Owner console tables. Money stays in integer kobo. -------------------
+
+
+class Expense(Base):
+    """Owner-only expense ledger. Feeds the profit figures on the Sales tab."""
+    __tablename__ = "expenses"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    month = Column(Integer)
+    year = Column(Integer)
+    category = Column(String, default="")
+    amount_kobo = Column(BigInteger, default=0)
+    note = Column(String, default="")
+    created_by = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Promo(Base):
+    """Owner-defined percentage promotion with a start and end date."""
+    __tablename__ = "promos"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    name = Column(String, default="")
+    percent = Column(Integer, default=0)
+    starts_at = Column(DateTime, nullable=True)
+    ends_at = Column(DateTime, nullable=True)
+    applies_to = Column(String, default="")
+    active = Column(Boolean, default=True)
+    created_by = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PromoUse(Base):
+    """One line per promotion applied at checkout, for the owner's Sales tab."""
+    __tablename__ = "promo_uses"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    promo_id = Column(String, index=True)
+    order_id = Column(String, index=True)
+    host_id = Column(String, default="")
+    amount_kobo = Column(BigInteger, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class DiscountUse(Base):
+    """One line per PIN discount given at the desk."""
+    __tablename__ = "discount_uses"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    reference = Column(String, default="")
+    host_id = Column(String, default="")
+    percent = Column(Integer, default=0)
+    amount_kobo = Column(BigInteger, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class LoyaltyMilestone(Base):
+    """Free washes earned at a wash count, with an optional repeating rule."""
+    __tablename__ = "loyalty_milestones"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    wash_number = Column(Integer, default=0)
+    free_washes = Column(Integer, default=0)
+    repeat_every = Column(Integer, default=0)
+    repeat_free = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class StockItem(Base):
+    __tablename__ = "stock_items"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    name = Column(String, default="")
+    unit = Column(String, default="")
+    units_per_case = Column(Integer, default=1)
+    reorder_cases = Column(Integer, default=1)
+    counted_by = Column(String, default="wash")  # wash|bottle
+    quantity = Column(Integer, default=0)
+    sale_price_kobo = Column(BigInteger, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class StockMovement(Base):
+    """Audited trail of every stock count change, including approvals."""
+    __tablename__ = "stock_movements"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    item_id = Column(String, ForeignKey("stock_items.id"), index=True)
+    change = Column(Integer, default=0)
+    reason = Column(String, default="")
+    host_id = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class StockRequest(Base):
+    """Host delivery or recount request. Only the owner can change the count."""
+    __tablename__ = "stock_requests"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    kind = Column(String, default="delivery")  # delivery|recount
+    item_id = Column(String, ForeignKey("stock_items.id"), index=True)
+    cases = Column(Integer, default=0)
+    note = Column(String, default="")
+    host_id = Column(String, default="")
+    status = Column(String, default="pending", index=True)  # pending|approved|declined
+    decided_by = Column(String, default="")
+    decided_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Shift(Base):
+    """Opening or closing shift with the host's own money checks."""
+    __tablename__ = "shifts"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    host_id = Column(String, index=True)
+    kind = Column(String, default="opening")  # opening|closing
+    started_at = Column(DateTime, default=datetime.utcnow)
+    ended_at = Column(DateTime, nullable=True)
+    note = Column(String, default="")
+    status = Column(String, default="open")
+    amount_kobo = Column(BigInteger, default=0)
+    mismatch_kobo = Column(BigInteger, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class HandoverRule(Base):
+    __tablename__ = "handover_rules"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    text = Column(String, default="")
+    position = Column(Integer, default=0)
+    active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Handover(Base):
+    __tablename__ = "handovers"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    from_shift_id = Column(String, ForeignKey("shifts.id"), index=True)
+    to_host_id = Column(String, default="")
+    note = Column(String, default="")
+    rules_text = Column(Text, default="")
+    accepted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class StaffFreeWash(Base):
+    """Host weekly free wash allowance and the supplies used for each one."""
+    __tablename__ = "staff_free_washes"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    host_id = Column(String, index=True)
+    week_start = Column(Date, default=date.today)
+    count = Column(Integer, default=0)
+    supplies = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class CareLog(Base):
+    """Machine care entry written by a host, read by the owner."""
+    __tablename__ = "care_logs"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    machine_id = Column(String, ForeignKey("machines.id"), index=True)
+    kind = Column(String, default="")
+    note = Column(String, default="")
+    host_id = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PriceChange(Base):
+    """Every price edit, so old values stay visible in the owner console."""
+    __tablename__ = "price_changes"
+    id = Column(String, primary_key=True, default=uid)
+    store_id = Column(String, default=default_store_id, index=True)
+    entity_type = Column(String, index=True)
+    entity_id = Column(String, index=True)
+    old_kobo = Column(BigInteger, default=0)
+    new_kobo = Column(BigInteger, default=0)
+    changed_by = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)

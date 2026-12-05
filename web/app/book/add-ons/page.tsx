@@ -12,6 +12,8 @@ export const dynamic = 'force-dynamic';
 function Inner() {
   const sp = useSearchParams();
   const washes = Number(sp.get('washes') || 2);
+  const packages = sp.get('packages') || '';
+  const serviceType = sp.get('type') || 'self_service';
   const [items, setItems] = useState<any[]>([]);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -46,8 +48,8 @@ function Inner() {
               </div>
             </div>
           ))}
-          <Link className="btn w-full !mt-4" href={`/checkout?washes=${washes}&addons=${encodeURIComponent(qs)}`}>Continue to payment</Link>
-          <Link className="inline-flex items-center gap-1 text-sm text-slate-500" href={`/checkout?washes=${washes}`}>Skip extras <ArrowRightIcon className="w-4 h-4" /></Link>
+          <Link className="btn w-full !mt-4" href={`/checkout?washes=${washes}&type=${serviceType}&packages=${encodeURIComponent(packages)}&addons=${encodeURIComponent(qs)}`}>Continue to payment</Link>
+          <Link className="inline-flex items-center gap-1 text-sm text-slate-500" href={`/checkout?washes=${washes}&type=${serviceType}&packages=${encodeURIComponent(packages)}`}>Skip extras <ArrowRightIcon className="w-4 h-4" /></Link>
         </div>}
     </div>
   );

@@ -21,6 +21,15 @@ def _client() -> TestClient:
     seed()
     db = SessionLocal()
     try:
+        from app.models import StoreHours
+        for hours_row in db.query(StoreHours).all():
+            hours_row.queue_opens_at = "00:00"
+            hours_row.closes_at = "23:59"
+        db.commit()
+    finally:
+        db.close()
+    db = SessionLocal()
+    try:
         db.add(
             User(
                 store_id=settings.STORE_ID,
@@ -28,6 +37,16 @@ def _client() -> TestClient:
                 name="Owner",
                 role="owner",
                 password_hash=sec.hash_password("Owner1234"),
+                pin_hash=sec.hash_pin("4321"),
+            )
+        )
+        db.add(
+            User(
+                store_id=settings.STORE_ID,
+                email="super@test.com",
+                name="Super Admin",
+                role="super_admin",
+                password_hash=sec.hash_password("Super1234"),
                 pin_hash=sec.hash_pin("4321"),
             )
         )
@@ -56,6 +75,10 @@ def _owner(c: TestClient) -> dict:
     return _login(c, "owner@test.com", "Owner1234")
 
 
+def _super(c: TestClient) -> dict:
+    return _login(c, "super@test.com", "Super1234")
+
+
 def test_staff_cannot_open_admin_console():
     c = _client()
     h = _login(c, "staff@test.com", "Staff1234")
@@ -66,7 +89,7 @@ def test_staff_cannot_open_admin_console():
 
 def test_overview_and_every_read_surface():
     c = _client()
-    h = _owner(c)
+    h = _super(c)
     created = c.post(
         "/api/v1/orders",
         json={"phone": "+2348011112222", "preferred_name": "Admin Test", "washes": 1},
@@ -91,10 +114,11 @@ def test_overview_and_every_read_surface():
         "/api/v1/admin/machines",
         "/api/v1/admin/settings",
         "/api/v1/admin/payments",
-        "/api/v1/admin/audit",
     ):
         r = c.get(path, headers=h)
         assert r.status_code == 200, (path, r.text)
+    assert c.get("/api/v1/admin/audit", headers=_owner(c)).status_code == 403
+    assert c.get("/api/v1/admin/audit", headers=h).status_code == 200
 
     detail = c.get(f"/api/v1/admin/orders/{oid}", headers=h)
     assert detail.status_code == 200, detail.text
@@ -103,7 +127,7 @@ def test_overview_and_every_read_surface():
 
 def test_team_machine_service_customer_and_settings_changes():
     c = _client()
-    h = _owner(c)
+    h = _super(c)
 
     r = c.post(
         "/api/v1/admin/team",
@@ -114,7 +138,7 @@ def test_team_machine_service_customer_and_settings_changes():
             "password": "Manager1234",
             "pin": "2468",
         },
-        headers=h,
+        headers=_super(c),
     )
     assert r.status_code == 201, r.text
     uid = r.json()["id"]
@@ -155,7 +179,7 @@ def test_team_machine_service_customer_and_settings_changes():
     assert c.patch(
         f"/api/v1/admin/services/{sid}",
         json={"unit_price": 300000, "is_active": False},
-        headers=h,
+        headers=_super(c),
     ).status_code == 200
 
     r = c.post(
@@ -189,3 +213,47 @@ def test_team_machine_service_customer_and_settings_changes():
     assert settings_body["day"]["dropoff_capacity"] == 14
 
     assert c.get("/api/v1/admin/audit", headers=h).status_code == 200
+
+
+def test_machine_delete_is_super_admin_only():
+    c = _client()
+    h = _super(c)
+    owner = _owner(c)
+
+    r = c.post(
+        "/api/v1/admin/machines",
+        json={"kind": "dryer", "label": "D9", "status": "available"},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    mid = r.json()["id"]
+
+    assert c.delete(f"/api/v1/admin/machines/{mid}", headers=owner).status_code == 403
+    assert any(row["id"] == mid for row in c.get("/api/v1/admin/machines", headers=h).json())
+
+    r = c.delete(f"/api/v1/admin/machines/{mid}", headers=h)
+    assert r.status_code == 200, r.text
+    assert not any(row["id"] == mid for row in c.get("/api/v1/admin/machines", headers=h).json())
+    assert any(
+        row["action"] == "machine.delete" for row in c.get("/api/v1/admin/audit", headers=h).json()
+    )
+
+
+def test_owner_is_read_only_and_super_admin_writes():
+    c = _client()
+    owner = _owner(c)
+    services = c.get("/api/v1/admin/services", headers=owner).json()
+    assert services
+    sid = services[0]["id"]
+    assert c.get("/api/v1/admin/services", headers=owner).status_code == 200
+    assert c.post(
+        "/api/v1/admin/services",
+        json={"kind": "retail", "name": "Blocked", "unit_price": 1000},
+        headers=owner,
+    ).status_code == 403
+    assert c.patch(
+        f"/api/v1/admin/services/{sid}",
+        json={"unit_price": 999},
+        headers=owner,
+    ).status_code == 403
+    assert c.put("/api/v1/owner/offers", json={"discount_percent": 15}, headers=owner).status_code == 403

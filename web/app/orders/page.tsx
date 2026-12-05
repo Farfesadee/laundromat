@@ -1,10 +1,19 @@
 'use client';
+
 import { useEffect, useState } from 'react';
-import { ApiError, api, fmtTime, tokens } from '../../lib/api';
+import { ApiError, api, fmtTime, kobo, tokens } from '../../lib/api';
 import { Badge, Empty, ErrorBox, PageHeader, ProgressBar, Skeleton } from '../../components/ui';
 import { BackLink } from '../../components/back-link';
 
-const STAGE_PCT: Record<string, number> = { queued: 10, grace: 15, washing: 45, wash_done: 60, drying: 80, ready: 100, collected: 100 };
+const STAGE_PCT: Record<string, number> = {
+  queued: 10,
+  grace: 15,
+  washing: 45,
+  wash_done: 60,
+  drying: 80,
+  ready: 100,
+  collected: 100,
+};
 
 export default function Orders() {
   const [tab, setTab] = useState<'washes' | 'orders'>('washes');
@@ -15,16 +24,23 @@ export default function Orders() {
 
   async function load() {
     const t = tokens.get();
-    if (!t) { setLoading(false); setError('Sign in to see your live washes.'); return; }
-    try { setOrders(await api.get<any[]>('/me/orders', t)); setError(''); }
-    catch (e) { setError(e instanceof ApiError ? e.message : 'We could not load your washes. Please try again.'); }
+    if (!t) {
+      setLoading(false);
+      setError('Sign in to see your live washes.');
+      return;
+    }
+    try {
+      setOrders(await api.get<any[]>('/me/orders', t));
+      setError('');
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'We could not load your orders. Please try again.');
+    }
     setLoading(false);
   }
 
   useEffect(() => {
     load();
     const id = setInterval(load, 15000);
-    // live socket (polling remains the fallback)
     let ws: WebSocket | null = null;
     try {
       const base = (process.env.NEXT_PUBLIC_WS_URL || '').replace(/\/$/, '');
@@ -35,58 +51,149 @@ export default function Orders() {
         ws.onopen = () => setLive(true);
         ws.onclose = () => setLive(false);
       }
-    } catch {}
-    return () => { clearInterval(id); try { ws?.close(); } catch {} };
+    } catch {
+      // Polling remains the fallback.
+    }
+    return () => {
+      clearInterval(id);
+      try {
+        ws?.close();
+      } catch {
+        // Nothing to clean up.
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const units = orders.flatMap(o => (o.units || []).map((u: any) => ({ ...u, order_no: o.order_no, order_status: o.status })));
+  const units = orders.flatMap((order) =>
+    (order.units || []).map((unit: any) => ({
+      ...unit,
+      order_no: order.order_no,
+      order_status: order.status,
+    })),
+  );
 
   return (
-    <div className="max-w-2xl mx-auto">
+    <div className="mx-auto max-w-2xl">
       <BackLink href="/" label="Back to home" />
-      <PageHeader kicker="Live tracking" title="My washes" sub="Queue position, washer, dryer and ready time, updated live."
-        right={<span className="badge bg-slate-900 text-white"><span className={`dot ${live ? 'bg-emerald-400 live-dot' : 'bg-slate-400'}`} />{live ? 'LIVE' : 'POLLING'}</span>} />
-      <div className="flex gap-2 mb-4">
-        {(['washes', 'orders'] as const).map(t => (
-          <button key={t} onClick={() => setTab(t)} className={`btn flex-1 ${tab === t ? '' : '!bg-slate-200 !text-slate-600'}`}>
-            {t === 'washes' ? 'My Washes' : 'My Orders'}
+      <PageHeader
+        kicker="Live tracking"
+        title="My orders"
+        sub="Queue position, washer, dryer and ready time, updated live. Store orders appear under My Orders."
+        right={
+          <span className="badge bg-slate-900 text-white">
+            <span className={`dot ${live ? 'bg-emerald-400 live-dot' : 'bg-slate-400'}`} />
+            {live ? 'LIVE' : 'POLLING'}
+          </span>
+        }
+      />
+      <div className="mb-4 flex gap-2">
+        {(['washes', 'orders'] as const).map((value) => (
+          <button
+            key={value}
+            onClick={() => setTab(value)}
+            className={`btn flex-1 ${tab === value ? '' : '!bg-slate-200 !text-slate-600'}`}
+          >
+            {value === 'washes' ? 'My Washes' : 'My Orders'}
           </button>
         ))}
       </div>
-      {loading ? <><Skeleton /><Skeleton className="mt-2" /></> :
-        error ? <ErrorBox message={error} retry={load} /> :
-        units.length === 0 ? <Empty title="Nothing in the queue" sub="Book your first wash. It takes a minute." action={<a className="btn" href="/book">Book a wash</a>} /> :
-        tab === 'washes' ? (
-          <div className="space-y-2.5">
-            {units.map((u: any) => (
-              <div key={`${u.order_no}-${u.unit_no}`} className="card rise">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-extrabold">Wash {u.unit_no} <span className="text-slate-400 font-medium">· #{u.order_no}</span></p>
-                  <Badge status={u.status} />
-                </div>
-                <div className="mt-2"><ProgressBar value={STAGE_PCT[u.status] ?? 5} /></div>
-                <div className="grid grid-cols-3 gap-2 mt-2 text-center text-xs">
-                  <div className="rounded-lg bg-slate-50 p-2"><p className="label">Start</p><b>{fmtTime(u.est_start)}</b></div>
-                  <div className="rounded-lg bg-slate-50 p-2"><p className="label">Ready</p><b>{fmtTime(u.est_ready)}</b></div>
-                  <div className="rounded-lg bg-slate-50 p-2"><p className="label">Order</p><b>{u.order_status}</b></div>
-                </div>
-              </div>
-            ))}
-            <p className="text-xs text-[#7a5a2a] bg-[#f7f1e6] border border-[#e6d7c1] rounded-lg p-2.5">Arrive at least 10 minutes before your estimated turn.</p>
-          </div>
+
+      {loading ? (
+        <>
+          <Skeleton />
+          <Skeleton className="mt-2" />
+        </>
+      ) : error ? (
+        <ErrorBox message={error} retry={load} />
+      ) : tab === 'washes' ? (
+        units.length === 0 ? (
+          <Empty
+            title="Nothing in the queue"
+            sub="Book your first wash. It takes a minute."
+            action={<a className="btn" href="/book">Book a wash</a>}
+          />
         ) : (
           <div className="space-y-2.5">
-            {orders.map(o => (
-              <div key={o.id} className="card flex items-center justify-between">
-                <div><p className="font-extrabold">Order #{o.order_no}</p><p className="text-xs text-slate-500">{(o.units || []).length} wash(es) · {kobo(o.total)}</p></div>
-                <Badge status={o.status}>{o.status}</Badge>
+            {units.map((unit: any) => (
+              <div key={`${unit.order_no}-${unit.unit_no}`} className="card rise">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-extrabold">
+                    Wash {unit.unit_no}{' '}
+                    <span className="font-medium text-slate-400">#{unit.order_no}</span>
+                  </p>
+                  <Badge status={unit.status} />
+                </div>
+                <div className="mt-2">
+                  <ProgressBar value={STAGE_PCT[unit.status] ?? 5} />
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <p className="label">Start</p>
+                    <b>{fmtTime(unit.est_start)}</b>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <p className="label">Ready</p>
+                    <b>{fmtTime(unit.est_ready)}</b>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <p className="label">Order</p>
+                    <b>{unit.order_status}</b>
+                  </div>
+                </div>
               </div>
             ))}
+            <p className="rounded-lg border border-[#e6d7c1] bg-[#f7f1e6] p-2.5 text-xs text-[#7a5a2a]">
+              Arrive at least 10 minutes before your estimated turn.
+            </p>
           </div>
-        )}
+        )
+      ) : orders.length === 0 ? (
+        <Empty
+          title="No orders yet"
+          sub="Your laundry bookings and store orders will appear here."
+          action={<a className="btn" href="/store">Visit the store</a>}
+        />
+      ) : (
+        <div className="space-y-2.5">
+          {orders.map((order) => {
+            const retail = order.type === 'retail';
+            const items = Array.isArray(order.items) ? order.items : [];
+            const itemCount = items.reduce(
+              (sum: number, item: any) => sum + Number(item.qty || 0),
+              0,
+            );
+            const washCount = (order.units || []).length;
+            const summary = retail
+              ? `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`
+              : `${washCount} wash${washCount === 1 ? '' : 'es'}`;
+            return (
+              <div key={order.id} className="card">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-extrabold">Order #{order.order_no}</p>
+                    <p className="text-xs text-slate-500">
+                      {summary} | {kobo(order.total)}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {retail ? 'Store order, collect at the counter' : 'Laundry order'}
+                      {order.payment_status && order.payment_status !== 'paid'
+                        ? ` | ${order.payment_status}`
+                        : ''}
+                    </p>
+                    {retail && items.length > 0 && (
+                      <p className="mt-1 line-clamp-2 text-xs text-slate-500">
+                        {items.map((item: any) => `${item.qty} x ${item.name}`).join(', ')}
+                      </p>
+                    )}
+                  </div>
+                  <Badge status={order.status}>{order.status}</Badge>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
-
-function kobo(n: number) { return '₦' + (n / 100).toLocaleString('en-NG'); }

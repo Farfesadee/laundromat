@@ -35,19 +35,36 @@ def seed() -> dict:
                 db.add(Machine(store_id=settings.STORE_ID, kind="washer", label=f"W{i}", status="available"))
             for i in range(1, DRYERS + 1):
                 db.add(Machine(store_id=settings.STORE_ID, kind="dryer", label=f"D{i}", status="available"))
-        if db.query(Service).count() == 0:
+        if not db.query(Service).filter(Service.kind == "self_service_wash").first():
             db.add(Service(store_id=settings.STORE_ID, kind="self_service_wash",
                            name="Self-service Wash (10kg)", unit_price=settings.WASH_PRICE_KOBO))
+        if not db.query(Service).filter(Service.kind == "dropoff_wash").first():
             db.add(Service(store_id=settings.STORE_ID, kind="dropoff_wash", name="Drop-off Wash",
                            unit_price=int(settings.WASH_PRICE_KOBO * 1.25)))
-            for kind, name, price in (("drink", "Bottled Water", 50000), ("drink", "Soft Drink", 100000),
-                                      ("coffee", "Hot Coffee", 150000), ("coffee", "Iced Coffee", 200000)):
+        if db.query(Service).count() == 0:
+            for kind, name, price in (
+                ("drink", "Bottled Water", 50000),
+                ("drink", "Soft Drink", 100000),
+                ("coffee", "Hot Coffee", 150000),
+                ("coffee", "Iced Coffee", 200000),
+                ("retail", "Laundry Bag", 750000),
+                ("retail", "Detergent Sachet", 30000),
+                ("retail", "Fabric Softener Sachet", 30000),
+            ):
                 db.add(Service(store_id=settings.STORE_ID, kind=kind, name=name, unit_price=price))
+        from app.scripts.bootstrap import _ensure_store_hours, _ensure_wash_packages
+
+        _ensure_store_hours(db)
+        _ensure_wash_packages(db)
         today = _today()
         day = db.query(OperatingDay).filter(OperatingDay.date == today).first()
         if not day:
+            from app.core.hours import hours_for
+
+            hours = hours_for(db)
             day = OperatingDay(store_id=settings.STORE_ID, date=today,
-                               queue_opens_at=settings.QUEUE_OPEN, queue_closes_at=settings.QUEUE_CLOSE,
+                               queue_opens_at=hours["queue_opens_at"],
+                               queue_closes_at=hours["closes_at"],
                                accepting_bookings=True, dropoff_open=True, dropoff_capacity=10, status="open")
             db.add(day)
         for key in ("wash_minutes", "dry_minutes", "grace_minutes", "max_wait_minutes", "wash_price_kobo", "order_no_start"):

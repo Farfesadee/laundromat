@@ -5,8 +5,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import require_role, get_current_principal, audit
+from app.core.capabilities import CAPABILITY_CATALOG, effective_capabilities
 from app.core import security as sec
-from app.models import User, Setting, AuditLog, Notification, Customer
+from app.models import User, Setting, AuditLog, Notification, Customer, Order, OrderItem, Service, WashUnit
 
 router = APIRouter(tags=["admin"])
 
@@ -23,17 +24,49 @@ def me(p: dict = Depends(get_current_principal), db: Session = Depends(get_db)):
                 "preferred_name": c.preferred_name if c else "",
                 "phone": c.phone if c else "", "email": c.email if c else "", "orders": orders}
     u = db.query(User).get(p["sub"])
-    return {"id": p["sub"], "role": p.get("role"), "email": u.email if u else "", "name": u.name if u else ""}
+    capabilities = effective_capabilities(db, u)
+    return {"id": p["sub"], "role": p.get("role"), "email": u.email if u else "", "name": u.name if u else "",
+            "capabilities": capabilities, "capability_catalog": list(CAPABILITY_CATALOG)}
 
 @router.get("/me/orders")
 def my_orders(p: dict = Depends(get_current_principal), db: Session = Depends(get_db)):
-    from app.models import Order, WashUnit
     rows = db.query(Order).filter(Order.customer_id == p["sub"]).order_by(Order.created_at.desc()).limit(20).all()
     out = []
     for o in rows:
         units = db.query(WashUnit).filter(WashUnit.order_id == o.id).all()
-        out.append({"id": o.id, "order_no": o.order_no, "status": o.status, "total": o.total,
-                    "units": [{"unit_no": u.unit_no, "status": u.status, "est_start": u.est_wash_start, "est_ready": u.est_ready_at} for u in units]})
+        items = (
+            db.query(OrderItem, Service)
+            .outerjoin(Service, OrderItem.service_id == Service.id)
+            .filter(OrderItem.order_id == o.id)
+            .order_by(OrderItem.created_at)
+            .all()
+        )
+        out.append({
+            "id": o.id,
+            "order_no": o.order_no,
+            "type": o.type,
+            "channel": o.channel,
+            "status": o.status,
+            "payment_status": o.payment_status,
+            "total": o.total,
+            "units": [
+                {
+                    "unit_no": u.unit_no,
+                    "status": u.status,
+                    "est_start": u.est_wash_start,
+                    "est_ready": u.est_ready_at,
+                }
+                for u in units
+            ],
+            "items": [
+                {
+                    "name": service.name if service else "Item",
+                    "qty": item.qty,
+                    "line_total": item.line_total,
+                }
+                for item, service in items
+            ],
+        })
     return out
 
 @router.get("/users")

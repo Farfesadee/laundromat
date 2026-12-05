@@ -1,11 +1,15 @@
 'use client';
 import { useState } from 'react';
 import { ApiError, api, tokens } from '../../../lib/api';
+import { useAuth } from '../../../lib/auth';
+import { hasCapability } from '../../../lib/capabilities';
 import { PageHeader } from '../../../components/ui';
 import { BackLink } from '../../../components/back-link';
 import { PhoneField } from '../../../components/phone-field';
 
 export default function StaffCustomers() {
+  const { user } = useAuth();
+  const canCheckIn = user?.role === 'owner' || user?.role === 'super_admin' || hasCapability(user?.capabilities, 'checkin.manage');
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<any[]>([]);
   const [form, setForm] = useState({ first_name: '', preferred_name: '', phone: '', email: '' });
@@ -49,6 +53,12 @@ export default function StaffCustomers() {
         </div>
         <div className="card space-y-2.5">
           <p className="font-extrabold">New customer</p>
+          {!canCheckIn ? (
+            <p className="text-sm leading-6 text-muted">
+              Your account can search customers but cannot register new ones yet. Ask the owner to grant the check-in permission.
+            </p>
+          ) : (
+            <>
           <div className="grid grid-cols-2 gap-2">
             <input className="input" placeholder="First name" value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} />
             <input className="input" placeholder="In-store name" value={form.preferred_name} onChange={e => setForm({ ...form, preferred_name: e.target.value })} />
@@ -64,6 +74,8 @@ export default function StaffCustomers() {
           {error && <p className="text-sm text-rose-600">{error}</p>}
           {msg && <p className="text-sm text-emerald-700">{msg}</p>}
           <button className="btn w-full" onClick={add}>Add customer</button>
+            </>
+          )}
         </div>
       </div>
     </div>

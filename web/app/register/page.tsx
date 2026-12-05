@@ -1,97 +1,74 @@
 'use client';
-import { useEffect, useState } from 'react';
-import type { ChangeEvent, FormEvent } from 'react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
 import Link from 'next/link';
-import { API_BASE, ApiError, api, tokens } from '../../lib/api';
+import { ApiError, api, tokens } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { AuthShell } from '../../components/auth-shell';
-import { CheckCircleIcon, GoogleIcon } from '../../components/icons';
-import { PhoneField, isValidPhoneNumber } from '../../components/phone-field';
+import { PhoneField, isValidPhoneNumber, normalizePhone } from '../../components/phone-field';
+import { CheckCircleIcon, EyeIcon, EyeOffIcon } from '../../components/icons';
+
+type Field = keyof typeof emptyForm;
 
 const emptyForm = {
-  first_name: '',
-  last_name: '',
-  preferred_name: '',
-  email: '',
+  name: '',
+  call: '',
   phone: '',
+  email: '',
   password: '',
-  confirm: '',
 };
 
 export default function Register() {
   const { refresh } = useAuth();
   const [form, setForm] = useState(emptyForm);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
+  const [reminders, setReminders] = useState(true);
+  const [marketing, setMarketing] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [googleEnabled, setGoogleEnabled] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    api
-      .get<{ google: boolean }>('/auth/providers')
-      .then((providers) => {
-        if (active) setGoogleEnabled(Boolean(providers.google));
-      })
-      .catch(() => {
-        if (active) setGoogleEnabled(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const set = (key: keyof typeof form) => (event: ChangeEvent<HTMLInputElement>) => {
-    setForm((current) => ({ ...current, [key]: event.target.value }));
-    setErrors((current) => ({ ...current, [key]: '' }));
-  };
-
-  const setPhone = (value: string) => {
-    setForm((current) => ({ ...current, phone: value }));
-    setErrors((current) => ({ ...current, phone: '' }));
-  };
-
-  const passwordRules = [
+  const rules = [
     { label: 'At least 8 characters', met: form.password.length >= 8 },
     { label: 'Includes a letter', met: /[A-Za-z]/.test(form.password) },
-    { label: 'Includes a number', met: /[0-9]/.test(form.password) },
+    { label: 'Includes a number', met: /\d/.test(form.password) },
   ];
-  const passwordReady = passwordRules.every((rule) => rule.met);
-  const passwordsMatch = form.confirm.length > 0 && form.confirm === form.password;
+  const passwordReady = rules.every((rule) => rule.met);
+
+  const set = (key: Field) => (event: React.ChangeEvent<HTMLInputElement>) => {
+    setForm((current) => ({ ...current, [key]: event.target.value }));
+    setErrors((current) => ({ ...current, [key]: '' }));
+    setError('');
+  };
 
   function validate() {
-    const next: Record<string, string> = {};
-    if (!form.first_name.trim()) next.first_name = 'Enter your first name.';
+    const next: Partial<Record<Field, string>> = {};
+    if (!form.name.trim()) next.name = 'Enter your full name.';
+    if (!form.call.trim()) next.call = 'Tell us what to call you.';
+    const phone = normalizePhone(form.phone);
+    if (!phone || !isValidPhoneNumber(phone)) next.phone = 'Enter a valid phone number.';
     if (!form.email.trim()) next.email = 'Enter your email address.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       next.email = 'Enter a valid email address.';
     }
-    if (!form.phone || !isValidPhoneNumber(form.phone)) {
-      next.phone = 'Select your country and enter a valid phone number.';
-    }
     if (!form.password) next.password = 'Create a password.';
-    else if (!passwordReady) {
-      next.password = 'Meet all three password requirements below.';
-    }
-    if (!form.confirm) next.confirm = 'Re-enter your password.';
-    else if (form.confirm !== form.password) next.confirm = 'Passwords do not match.';
+    else if (!passwordReady) next.password = 'Meet all three password rules below.';
     setErrors(next);
     return Object.keys(next).length === 0;
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setError('');
     if (!validate()) return;
     setBusy(true);
+    setError('');
     try {
       const result = await api.post<any>('/auth/register', {
-        first_name: form.first_name.trim(),
-        last_name: form.last_name.trim(),
-        preferred_name: form.preferred_name.trim(),
-        email: form.email.trim(),
-        phone: form.phone,
+        first_name: form.name.trim(),
+        preferred_name: form.call.trim(),
+        phone: normalizePhone(form.phone),
+        email: form.email.trim().toLowerCase(),
         password: form.password,
+        marketing_opt_in: marketing,
       });
       tokens.save(result.access_token, result.refresh_token);
       await refresh();
@@ -102,231 +79,125 @@ export default function Register() {
     setBusy(false);
   }
 
-  function googleSignup() {
-    if (!API_BASE) {
-      setError('Google sign up is not available right now. Please create an account with your email.');
-      return;
-    }
-    window.location.href = `${API_BASE}/auth/google/start`;
-  }
+  const fieldClass = (key: Field) =>
+    `min-h-12 rounded-[14px] border-[1.5px] bg-white px-3.5 text-base text-ink outline-none focus:border-accent ${
+      errors[key] ? 'border-[#c98b84]' : 'border-line'
+    }`;
 
   return (
-    <AuthShell
-      image="/images/laundry-water.jpg"
-      imageAlt="Fresh towels and water splashing beside a washing machine"
-      panelEyebrow="Join LAUNDROMAT"
-      panelTitle="A cleaner routine starts here."
-      panelText="Create one account for online booking and in-store visits. Your email keeps your bookings, receipts, and sign in together."
-    >
-      <p className="eyebrow">Create account</p>
-      <h1 className="display mt-3 text-3xl text-ink">Your first wash starts here.</h1>
-      <p className="mt-3 text-sm leading-6 text-muted">
-        Use your email and password to sign in next time. We will only use your phone number for
-        booking updates and store contact.
-      </p>
-      <p className="mt-2 text-xs text-muted">
-        <span className="req">*</span> Required field
-      </p>
-
-      {googleEnabled && (
-        <>
-          <button type="button" onClick={googleSignup} className="btn btn-ghost mt-6 w-full">
-            <GoogleIcon className="h-5 w-5" />
-            Continue with Google
-          </button>
-          <div className="mt-5 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
-            <span className="h-px flex-1 bg-line" />
-            or create with email
-            <span className="h-px flex-1 bg-line" />
-          </div>
-        </>
-      )}
-
-      <form className="mt-6 space-y-4" onSubmit={submit} noValidate>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="first_name" className="label mb-1.5 block">
-              First name
-              <span className="req" aria-hidden="true">
-                *
-              </span>
-            </label>
-            <input
-              id="first_name"
-              className={`input ${errors.first_name ? 'border-[#c98b84]' : ''}`}
-              value={form.first_name}
-              onChange={set('first_name')}
-              autoComplete="given-name"
-              autoFocus
-              aria-invalid={Boolean(errors.first_name)}
-              aria-required="true"
-            />
-            {errors.first_name && <p className="mt-1.5 text-xs text-[#8d3f36]">{errors.first_name}</p>}
-          </div>
-          <div>
-            <label htmlFor="last_name" className="label mb-1.5 block">
-              Last name <span className="normal-case tracking-normal text-muted">(optional)</span>
-            </label>
-            <input
-              id="last_name"
-              className="input"
-              value={form.last_name}
-              onChange={set('last_name')}
-              autoComplete="family-name"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="email" className="label mb-1.5 block">
-            Email address
-            <span className="req" aria-hidden="true">
-              *
-            </span>
-          </label>
-          <input
-            id="email"
-            className={`input ${errors.email ? 'border-[#c98b84]' : ''}`}
-            type="email"
-            value={form.email}
-            onChange={set('email')}
-            placeholder="you@example.com"
-            autoComplete="email"
-            aria-invalid={Boolean(errors.email)}
-            aria-required="true"
+    <div className="min-h-screen bg-[#eef3fe]">
+      <main className="mx-auto max-w-[1240px] px-5 pb-20 pt-6 sm:px-[4vw] sm:pt-10">
+        <div className="mx-auto grid max-w-[960px] overflow-hidden rounded-[28px] bg-white md:grid-cols-2">
+          <img
+            src="/images/artifact-woman.jpg"
+            alt="A customer relaxing on the sofa with her phone"
+            className="h-[180px] w-full object-cover md:h-full"
           />
-          {errors.email ? (
-            <p className="mt-1.5 text-xs text-[#8d3f36]">{errors.email}</p>
-          ) : (
-            <p className="mt-1.5 text-xs text-muted">This is the email you will sign in with.</p>
-          )}
-        </div>
+          <div className="p-6 sm:p-10">
+            <h1 className="text-[clamp(28px,3.4vw,40px)] font-medium leading-[1.1] tracking-[-0.02em] text-ink">
+              Come on in.
+            </h1>
+            <p className="mt-1.5 text-base font-light text-slate">
+              One account for the queue, drop-offs, coffee and your wash history.
+            </p>
 
-        <PhoneField
-          id="phone"
-          label="Phone number"
-          value={form.phone}
-          onChange={setPhone}
-          error={errors.phone}
-          hint="Pick your country, then enter your number."
-          required
-        />
+            <form className="mt-6 grid gap-3.5" onSubmit={submit} noValidate>
+              <label className="grid gap-1.5 text-sm font-normal text-ink" htmlFor="su-name">
+                <span>Full name<span className="text-[#b4553f]"> *</span></span>
+                <input id="su-name" className={fieldClass('name')} autoComplete="name" value={form.name} onChange={set('name')} aria-invalid={Boolean(errors.name)} />
+                {errors.name && <span className="text-xs text-[#8d3f36]">{errors.name}</span>}
+              </label>
 
-        <div className="space-y-4">
-          <div>
-            <label htmlFor="password" className="label mb-1.5 block">
-              Password
-              <span className="req" aria-hidden="true">
-                *
-              </span>
-            </label>
-            <input
-              id="password"
-              className={`input ${errors.password ? 'border-[#c98b84]' : ''}`}
-              type="password"
-              value={form.password}
-              onChange={set('password')}
-              autoComplete="new-password"
-              aria-invalid={Boolean(errors.password)}
-              aria-required="true"
-              aria-describedby="password-requirements"
-            />
-            <ul
-              id="password-requirements"
-              className="mt-2 space-y-1"
-              aria-label="Password requirements"
-              aria-live="polite"
-            >
-              {passwordRules.map((rule) => (
-                <li
-                  key={rule.label}
-                  className={`flex items-center gap-1.5 text-xs ${
-                    rule.met ? 'text-[#3f6b45]' : 'text-muted'
-                  }`}
-                >
-                  {rule.met ? (
-                    <CheckCircleIcon className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 rounded-full border border-line"
-                    />
-                  )}
-                  <span>
-                    <span className="sr-only">{rule.met ? 'Met: ' : 'Not met: '}</span>
-                    {rule.label}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {errors.password && <p className="mt-1.5 text-xs text-[#8d3f36]">{errors.password}</p>}
-          </div>
-          <div>
-            <label htmlFor="confirm" className="label mb-1.5 block">
-              Confirm password
-              <span className="req" aria-hidden="true">
-                *
-              </span>
-            </label>
-            <input
-              id="confirm"
-              className={`input ${errors.confirm ? 'border-[#c98b84]' : ''}`}
-              type="password"
-              value={form.confirm}
-              onChange={set('confirm')}
-              autoComplete="new-password"
-              aria-invalid={Boolean(errors.confirm)}
-              aria-required="true"
-              aria-describedby={form.confirm && !errors.confirm ? 'confirm-status' : undefined}
-            />
-            {errors.confirm ? (
-              <p className="mt-1.5 text-xs text-[#8d3f36]">{errors.confirm}</p>
-            ) : form.confirm ? (
-              <p
-                id="confirm-status"
-                className={`mt-1.5 flex items-center gap-1 text-xs ${
-                  passwordsMatch ? 'text-[#3f6b45]' : 'text-[#8d3f36]'
-                }`}
-              >
-                {passwordsMatch && <CheckCircleIcon className="h-3.5 w-3.5 shrink-0" />}
-                {passwordsMatch ? 'Passwords match.' : 'Passwords do not match yet.'}
+              <label className="grid gap-1.5 text-sm font-normal text-ink" htmlFor="su-call">
+                <span>What should we call you?<span className="text-[#b4553f]"> *</span></span>
+                <input id="su-call" className={fieldClass('call')} autoComplete="nickname" placeholder="Tolu, Aunty Bisi, Mr T..." value={form.call} onChange={set('call')} aria-invalid={Boolean(errors.call)} />
+                {errors.call && <span className="text-xs text-[#8d3f36]">{errors.call}</span>}
+              </label>
+
+              <PhoneField
+                id="su-phone"
+                label="Phone number"
+                value={form.phone}
+                onChange={(value) => {
+                  setForm((current) => ({ ...current, phone: value }));
+                  setErrors((current) => ({ ...current, phone: '' }));
+                }}
+                placeholder="0810 114 3265"
+                error={errors.phone}
+                required
+              />
+
+              <label className="grid gap-1.5 text-sm font-normal text-ink" htmlFor="su-email">
+                <span>Email<span className="text-[#b4553f]"> *</span></span>
+                <input id="su-email" type="email" className={fieldClass('email')} autoComplete="email" value={form.email} onChange={set('email')} aria-invalid={Boolean(errors.email)} />
+                {errors.email && <span className="text-xs text-[#8d3f36]">{errors.email}</span>}
+              </label>
+
+              <div className="grid gap-1.5">
+                <label className="text-sm font-normal text-ink" htmlFor="su-pw">
+                  Password<span className="text-[#b4553f]"> *</span>
+                </label>
+                <div className="relative w-full">
+                  <input
+                    id="su-pw"
+                    type={showPassword ? 'text' : 'password'}
+                    className={`${fieldClass('password')} w-full pr-12`}
+                    autoComplete="new-password"
+                    value={form.password}
+                    onChange={set('password')}
+                    aria-invalid={Boolean(errors.password)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((value) => !value)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute inset-y-0 right-2 my-auto grid h-10 w-10 place-items-center rounded-lg text-slate transition hover:bg-accent-soft hover:text-accent"
+                  >
+                    {showPassword ? <EyeOffIcon className="h-5 w-5" /> : <EyeIcon className="h-5 w-5" />}
+                  </button>
+                </div>
+                {errors.password && <span className="text-xs text-[#8d3f36]">{errors.password}</span>}
+                <ul className="mt-1 grid gap-1" aria-label="Password requirements">
+                  {rules.map((rule) => (
+                    <li key={rule.label} className={`flex items-center gap-2 text-xs ${rule.met ? 'text-[#0a7a4f]' : 'text-slate'}`}>
+                      {rule.met ? (
+                        <CheckCircleIcon className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <span className="h-3.5 w-3.5 shrink-0 rounded-full border-[1.5px] border-line" />
+                      )}
+                      {rule.label}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <label className="flex items-center gap-2.5 text-sm font-light text-slate" htmlFor="su-news">
+                <input id="su-news" type="checkbox" checked={reminders} onChange={(e) => setReminders(e.target.checked)} className="h-5 w-5 shrink-0 accent-accent" />
+                Send me gentle reminders when my laundry is ready
+              </label>
+              <label className="flex items-center gap-2.5 text-sm font-light text-slate" htmlFor="su-updates">
+                <input id="su-updates" type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="h-5 w-5 shrink-0 accent-accent" />
+                Send me news and updates from SpinEase
+              </label>
+              <p className="text-xs font-light text-slate">
+                By creating an account you agree to our <Link href="/terms" className="text-accent hover:underline">Terms</Link> and <Link href="/privacy" className="text-accent hover:underline">Privacy policy</Link>.
               </p>
-            ) : null}
+              {error && (
+                <p role="alert" className="rounded-xl border border-[#e7c9c4] bg-[#fbefed] px-3 py-2 text-sm text-[#8d3f36]">
+                  {error}
+                </p>
+              )}
+              <button type="submit" disabled={busy} className="inline-flex min-h-12 items-center justify-center rounded-full bg-brass px-6 text-base font-medium text-white transition hover:bg-[#e85f00] disabled:opacity-50">
+                {busy ? 'Creating account...' : 'Create account'}
+              </button>
+            </form>
+
+            <p className="mt-4 text-sm font-light text-slate">
+              Already have an account? <Link href="/login" className="font-medium text-accent hover:underline">Log in</Link>
+            </p>
           </div>
         </div>
-
-        <div>
-          <label htmlFor="preferred_name" className="label mb-1.5 block">
-            Username <span className="normal-case tracking-normal text-muted">(optional)</span>
-          </label>
-          <input
-            id="preferred_name"
-            className="input"
-            placeholder="What should we call you?"
-            value={form.preferred_name}
-            onChange={set('preferred_name')}
-            autoComplete="nickname"
-          />
-          <p className="mt-1.5 text-xs text-muted">Shown on the queue board. Defaults to your first name.</p>
-        </div>
-
-        {error && (
-          <p role="alert" className="rounded-xl border border-[#e7c9c4] bg-[#fbefed] px-3 py-2 text-sm text-[#8d3f36]">
-            {error}
-          </p>
-        )}
-
-        <button type="submit" className="btn w-full" disabled={busy}>
-          {busy ? 'Creating account...' : 'Create account'}
-        </button>
-      </form>
-
-      <p className="mt-6 text-sm text-muted">
-        Already have an account?{' '}
-        <Link href="/login" className="font-semibold text-accent hover:underline">
-          Sign in
-        </Link>
-      </p>
-    </AuthShell>
+      </main>
+    </div>
   );
 }

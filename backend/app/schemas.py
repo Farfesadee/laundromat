@@ -7,10 +7,11 @@ from pydantic import BaseModel, EmailStr, Field
 class RegisterIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=80)
     last_name: str = Field(default="", max_length=80)
-    preferred_name: str = Field(default="", max_length=80)
+    preferred_name: str = Field(min_length=1, max_length=80)
     phone: str
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    marketing_opt_in: bool = False
 
 class LoginIn(BaseModel):
     phone: str = ""
@@ -23,6 +24,14 @@ class GoogleExchangeIn(BaseModel):
 class StaffLoginIn(BaseModel):
     email: str
     password: str
+
+class StaffPinLoginIn(BaseModel):
+    name: str
+    pin: str
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 class OTPRequest(BaseModel):
     phone: str

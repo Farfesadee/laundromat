@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.core.database import SessionLocal, init_db
 from app.core import security as sec
+from app.core.capabilities import ALL_CAPABILITIES, set_capabilities
 from app.core.config import settings
 from app.models import User
 from app.scripts.seed import seed
@@ -20,6 +21,15 @@ def _client():
     seed()
     db = SessionLocal()
     try:
+        from app.models import StoreHours
+        for hours_row in db.query(StoreHours).all():
+            hours_row.queue_opens_at = "00:00"
+            hours_row.closes_at = "23:59"
+        db.commit()
+    finally:
+        db.close()
+    db = SessionLocal()
+    try:
         if not db.query(User).filter(User.email == "staff@test.com").first():
             db.add(User(store_id=settings.STORE_ID, email="staff@test.com", name="Staff",
                         role="staff", password_hash=sec.hash_password("Staff1234")))
@@ -27,6 +37,10 @@ def _client():
             db.add(User(store_id=settings.STORE_ID, email="manager@test.com", name="Manager",
                         role="manager", password_hash=sec.hash_password("Manager1234"),
                         pin_hash=sec.hash_pin("4321")))
+        db.flush()
+        staff = db.query(User).filter(User.email == "staff@test.com").first()
+        if staff:
+            set_capabilities(db, staff.id, list(ALL_CAPABILITIES), granted_by="test")
         db.commit()
     finally:
         db.close()
@@ -64,3 +78,20 @@ def test_public_and_tv_payload_no_pii():
     for row in r.json()["now_serving"] + r.json()["coming_up"]:
         assert "phone" not in row and "email" not in row and "total" not in row
         assert set(row) <= {"time", "name", "machine", "status"}
+
+def test_multiple_wash_packages_in_one_order():
+    c = _client()
+    h = _login(c, "staff@test.com", "Staff1234")
+    packages = c.get("/api/v1/store/packages").json()["packages"]
+    by_key = {(p["kind"], p["washes"]): p["id"] for p in packages}
+    r = c.post("/api/v1/orders", headers=h, json={
+        "phone": "+2348010004444", "preferred_name": "Packages",
+        "wash_packages": [
+            {"service_id": by_key[("self_service_wash", 1)], "qty": 2},
+            {"service_id": by_key[("self_service_wash", 2)], "qty": 1},
+            {"service_id": by_key[("self_service_wash", 3)], "qty": 3},
+        ],
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["queue_units"] == 13
+    assert r.json()["total"] == 4710000

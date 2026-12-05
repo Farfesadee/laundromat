@@ -2,9 +2,20 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ApiError, api, tokens } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { hasCapability } from '../../lib/capabilities';
 import { Badge, Empty, ErrorBox, PageHeader, Skeleton, Stat } from '../../components/ui';
 
 export default function Staff() {
+  const { user } = useAuth();
+  const capabilities = user?.capabilities || [];
+  const isAdmin = user?.role === 'owner' || user?.role === 'super_admin';
+  const canQueue = isAdmin || hasCapability(capabilities, 'queue.manage') || hasCapability(capabilities, 'wash.move') || hasCapability(capabilities, 'wash.remove');
+  const canCounter = isAdmin || hasCapability(capabilities, 'orders.create') || hasCapability(capabilities, 'pos.sell');
+  const canCheckIn = isAdmin || hasCapability(capabilities, 'checkin.manage');
+  const canDropOff = isAdmin || hasCapability(capabilities, 'orders.create');
+  const noOperationalAccess = !canQueue && !canCounter && !canCheckIn;
+
   const [machines, setMachines] = useState<any[]>([]);
   const [queue, setQueue] = useState<any[]>([]);
   const [est, setEst] = useState<any>(null);
@@ -27,8 +38,13 @@ export default function Staff() {
 
   return (
     <div>
-      <PageHeader kicker="Staff CRM" title="Live store overview" sub="Machines, queue and wait. Refreshed every 10 seconds."
-        right={<div className="flex gap-2"><Link className="btn !w-auto" href="/staff/queue">Queue</Link><Link className="btn btn-aqua !w-auto" href="/staff/pos">POS</Link></div>} />
+      <PageHeader kicker="Staff" title="Live store overview" sub="Machines, queue and wait. Refreshed every 10 seconds."
+        right={<div className="flex flex-wrap gap-2">{canQueue && <Link className="btn !w-auto" href="/staff/queue">Queue</Link>}{canCounter && <Link className="btn btn-aqua !w-auto" href="/staff/pos">Counter</Link>}</div>} />
+      {noOperationalAccess && (
+        <div className="mb-4 rounded-xl border border-[#f0d9ae] bg-[#fdf6e8] px-4 py-3 text-sm leading-6 text-[#7d5a1e]">
+          Your account can view the store but has no counter or queue permissions yet. Ask the owner to grant them from the Staff tab in the admin console.
+        </div>
+      )}
       {error ? <ErrorBox message={error} retry={load} /> : (
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -59,9 +75,10 @@ export default function Staff() {
               </tbody></table>
             </div>
           )}
-          <div className="grid sm:grid-cols-3 gap-2 mt-4">
-            <Link className="btn btn-ghost" href="/staff/customers">Customers</Link>
-            <Link className="btn btn-ghost" href="/staff/drop-off">Drop-off</Link>
+          <div className="grid gap-2 mt-4 sm:grid-cols-2 lg:grid-cols-4">
+            {canCounter && <Link className="btn btn-ghost" href="/staff/pos">Counter</Link>}
+            {canCheckIn && <Link className="btn btn-ghost" href="/staff/customers">Customers</Link>}
+            {canDropOff && <Link className="btn btn-ghost" href="/staff/drop-off">Drop-off</Link>}
             <Link className="btn btn-ghost" href="/tv">Store TV</Link>
           </div>
         </>

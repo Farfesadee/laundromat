@@ -3,15 +3,18 @@
 @tailwind utilities;
 
 :root {
-  --ink: #102d36;
-  --paper: #f3f9fa;
+  --ink: #041536;
+  --paper: #f1f5fe;
   --surface: #ffffff;
-  --line: #dbe8ea;
-  --muted: #5e7278;
-  --accent: #07809d;
-  --accent-dark: #05657c;
-  --accent-soft: #e2f4f7;
-  --brass: #d99a36;
+  --line: #d9e5fd;
+  --muted: #3a4a68;
+  --accent: #0252ad;
+  --accent-dark: #041536;
+  --accent-soft: #eef4ff;
+  --brass: #ff7111;
+  --sky: #08a4f8;
+  --lavender: #d9e5fd;
+  --internal-nav-height: 109px;
 }
 
 @layer base {
@@ -42,19 +45,18 @@
 
 @layer components {
   .display {
-    font-family: var(--font-display), "Segoe UI", Roboto, Arial, sans-serif;
+    font-family: var(--font-body), "Poppins", "Segoe UI", Roboto, Arial, sans-serif;
     font-weight: 600;
-    letter-spacing: -0.035em;
-    font-optical-sizing: auto;
+    letter-spacing: -0.025em;
   }
 
   .eyebrow {
     @apply text-[11px] font-semibold uppercase tracking-[0.22em] text-accent;
   }
 
-  /* Kept as flat colours for older screens that still reference these names. */
+  /* Kept flat for older screens that still reference these names. */
   .brand-gradient {
-    background: var(--ink);
+    background: #0252ad;
   }
 
   .brand-text {
@@ -63,23 +65,23 @@
 
   .card {
     @apply min-w-0 rounded-2xl border border-line bg-white p-5;
-    box-shadow: 0 1px 2px rgba(16, 45, 54, 0.04);
+    box-shadow: 0 1px 2px rgba(4, 21, 54, 0.03);
   }
 
   .card-hover {
-    @apply transition hover:border-[#b9d9de] hover:shadow-[0_18px_40px_-26px_rgba(16,45,54,0.35)];
+    @apply transition hover:border-accent/40;
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-white transition hover:bg-accent-soft hover:text-ink active:bg-[#d3edf1] active:text-ink active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-white transition hover:bg-accent-dark hover:text-white active:bg-[#063783] active:text-white active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-aqua {
-    @apply bg-accent text-white hover:bg-[#0d92af] hover:text-white active:bg-accent-dark active:text-white;
+    @apply bg-[#10a8ef] text-white hover:bg-[#0795d8] hover:text-white active:bg-accent-dark active:text-white;
   }
 
   .btn-amber {
-    @apply bg-brass text-ink hover:bg-[#e7ad4f] hover:text-ink active:bg-[#c98b2b] active:text-ink;
+    @apply bg-brass text-white hover:bg-[#e85b05] hover:text-white active:bg-[#d95000] active:text-white;
   }
 
   .btn-ghost {
@@ -265,5 +267,15 @@
   .rise,
   .live-dot {
     animation: none;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }
