@@ -12,10 +12,10 @@ import { BasketIcon, CheckCircleIcon, RegisterIcon, SearchIcon, WasherIcon } fro
 type Cart = Record<string, number>;
 
 const PAY_METHODS = [
-  { id: 'cash', label: 'Cash' },
-  { id: 'transfer', label: 'Transfer' },
-  { id: 'pos', label: 'POS terminal' },
-  { id: 'card', label: 'Card' },
+  { id: 'cash', label: 'Cash', disabled: true },
+  { id: 'transfer', label: 'Transfer', disabled: false },
+  { id: 'pos', label: 'POS terminal', disabled: false },
+  { id: 'card', label: 'Card', disabled: false },
 ];
 
 function productLabel(kind: string) {
@@ -47,7 +47,7 @@ export function CounterPanel() {
 
   const [washQty, setWashQty] = useState(1);
   const [cart, setCart] = useState<Cart>({});
-  const [method, setMethod] = useState('cash');
+  const [method, setMethod] = useState('transfer');
   const [applyDiscount, setApplyDiscount] = useState(false);
   const [discountPin, setDiscountPin] = useState('');
   const [lastOrder, setLastOrder] = useState<any>(null);
@@ -464,11 +464,14 @@ export function CounterPanel() {
                 key={option.id}
                 type="button"
                 onClick={() => setMethod(option.id)}
-                disabled={!canPay}
-                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-40 ${
-                  method === option.id
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-line text-muted hover:text-ink'
+                disabled={!canPay || option.disabled}
+                title={option.disabled ? 'Cash payments are currently unavailable' : undefined}
+                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  option.disabled
+                    ? 'border-line bg-[#f5f7fb] text-muted'
+                    : method === option.id
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-line text-muted hover:text-ink'
                 }`}
               >
                 {option.label}

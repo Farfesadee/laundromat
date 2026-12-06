@@ -155,8 +155,8 @@ export default function Home() {
           </div>
 
           <div className="order-3 mt-2 flex flex-wrap gap-3 lg:col-start-1 lg:row-start-2 lg:mt-0 lg:order-none">
-            <Link href="/book" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
-              Join the queue
+            <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
+              Log in to join the queue
             </Link>
             <Link href="#prices" className="inline-flex min-h-12 items-center justify-center rounded-full border-[1.5px] border-ink px-6 text-base font-medium text-ink transition hover:bg-ink hover:text-white">
               See prices
@@ -242,8 +242,8 @@ export default function Home() {
               <p className="max-w-[46em] text-sm font-light text-slate">
                 Need more? Take as many packages as you like and mix them. Four 3-wash packages is 12 washes for ₦42,000, and three 2-wash drop-offs is 6 washes for ₦31,500. Every wash includes a dry, up to 10kg a load.
               </p>
-              <Link href="/book" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
-                Join the queue
+              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
+                Log in to join the queue
               </Link>
             </div>
           </div>
@@ -307,8 +307,8 @@ export default function Home() {
               Tell a friend who still does Saturdays with a bucket.
             </p>
             <div className="mt-7">
-              <Link href="/book" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
-                Join the queue
+              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
+                Log in to join the queue
               </Link>
             </div>
             <div className="mt-7 border-t border-lavender/20 pt-6">

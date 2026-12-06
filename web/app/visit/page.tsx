@@ -83,8 +83,8 @@ export default function VisitPage() {
           10kg a load. A 2-wash self-service package works out at ₦3,800 per wash. A 3-wash package
           works out at ₦3,500 per wash. A running promo shows in your basket with the amount off.
         </p>
-        <Link href="/book" className="btn mt-5">
-          Join the queue
+        <Link href="/login" className="btn mt-5">
+          Log in to join the queue
         </Link>
       </section>
 

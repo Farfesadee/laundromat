@@ -11,7 +11,7 @@ export function SiteFooter() {
           {' · '}
           <Link href="/privacy" className="hover:text-accent">Privacy</Link>
           {' · '}
-          <Link href="/refunds" className="hover:text-accent">Refunds</Link>
+          <Link href="/refunds" className="hover:text-accent">Refund policy</Link>
         </p>
         <p className="text-sm font-light text-slate">
           SpinEase Laundromat &amp; Café · 7 Bajulaye Street, Shomolu, Lagos ·{' '}
