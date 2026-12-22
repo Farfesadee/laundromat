@@ -16,6 +16,8 @@ export function SiteFooter() {
         <p className="text-sm font-light text-slate">
           SpinEase Laundromat &amp; Café · 7 Bajulaye Street, Shomolu, Lagos ·{' '}
           <a href="tel:+2348031569517" className="hover:text-accent">+234 803 156 9517</a>
+          {' · '}
+          <a href="mailto:admin@spineaselaundry.com" className="hover:text-accent">admin@spineaselaundry.com</a>
           {' · '}© {new Date().getFullYear()}
         </p>
       </div>

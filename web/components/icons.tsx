@@ -334,6 +334,15 @@ export function PhoneIcon({ className = '' }: P) {
   );
 }
 
+export function MailIcon({ className = '' }: P) {
+  return (
+    <Base className={className}>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M22 4L12 10.5 2 4" />
+    </Base>
+  );
+}
+
 export function InstagramIcon({ className = '' }: P) {
   return (
     <Base className={className}>

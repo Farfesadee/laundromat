@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { PageHeader } from '../../components/ui';
-import { ClockIcon, MapPinIcon, PhoneIcon } from '../../components/icons';
+import { ClockIcon, MailIcon, MapPinIcon, PhoneIcon } from '../../components/icons';
 
 function formatHour(value: string) {
   const match = /^(\d{1,2}):(\d{2})$/.exec(value || '');
@@ -162,6 +162,10 @@ export default function VisitPage() {
           <p className="flex items-center gap-2">
             <PhoneIcon className="h-4 w-4 shrink-0 text-accent" />
             <a href="tel:+2348031569517" className="transition hover:text-accent">+234 803 156 9517</a>
+          </p>
+          <p className="flex items-center gap-2">
+            <MailIcon className="h-4 w-4 shrink-0 text-accent" />
+            <a href="mailto:admin@spineaselaundry.com" className="transition hover:text-accent">admin@spineaselaundry.com</a>
           </p>
         </div>
         <div className="mt-5 flex flex-wrap gap-3">

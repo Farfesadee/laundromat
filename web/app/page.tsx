@@ -353,6 +353,8 @@ export default function Home() {
               <dd>7 Bajulaye Street,<br />Shomolu, Lagos</dd>
               <dt className="font-light text-slate">Call</dt>
               <dd><a href="tel:+2348031569517" className="font-medium text-accent">+234 803 156 9517</a></dd>
+              <dt className="font-light text-slate">Email</dt>
+              <dd><a href="mailto:admin@spineaselaundry.com" className="font-medium text-accent">admin@spineaselaundry.com</a></dd>
               <dt className="font-light text-slate">Social</dt>
               <dd className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <a
