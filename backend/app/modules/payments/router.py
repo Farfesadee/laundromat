@@ -76,10 +76,14 @@ def _ensure_wash_units(db: Session, o: Order) -> bool:
     return True
 
 
-def _apply_success(db: Session, o: Order, reference: str, amount: int, metadata: dict) -> bool:
-    """Idempotently confirm a Paystack payment and open the queue position."""
+def _apply_success(
+    db: Session, o: Order, reference: str, amount: int, metadata: dict,
+    provider: str = "paystack",
+) -> bool:
+    """Idempotently confirm a payment and open the queue position."""
     if amount != int(o.total):
         raise HTTPException(409, "Amount mismatch. Flagged for refund review.")
+    method = "monnify" if provider == "monnify" else "paystack_card"
     pay = db.query(Payment).filter(Payment.paystack_reference == reference).first()
     if pay and pay.status == "confirmed":
         return False
@@ -88,16 +92,16 @@ def _apply_success(db: Session, o: Order, reference: str, amount: int, metadata:
     if pay:
         pay.status = "confirmed"
         pay.amount = amount
-        pay.method = "paystack_card"
+        pay.method = method
     else:
-        db.add(Payment(store_id=o.store_id, order_id=o.id, method="paystack_card",
+        db.add(Payment(store_id=o.store_id, order_id=o.id, method=method,
                        amount=amount, kind="payment", status="confirmed",
                        paystack_reference=reference,
                        fee=int(amount * PAYSTACK_FEE_RATE) if amount else 0))
     o.status = "booked"
     o.payment_status = "paid"
     _ensure_wash_units(db, o)
-    audit(db, "paystack", "payment.confirmed", "order", o.id, None,
+    audit(db, provider, "payment.confirmed", "order", o.id, None,
           {"reference": reference, "amount": amount})
     db.commit()
     recompute(db)
@@ -295,6 +299,107 @@ async def paystack_webhook(
         raise HTTPException(404, "We could not find the order for that payment.")
 
     changed = _apply_success(db, o, reference, amount, data.get("metadata") or {})
+    if changed:
+        _queue_order_email(background_tasks, db, o)
+    return {"ok": True, "duplicate": not changed}
+
+
+MONNIFY_SUCCESS_EVENTS = {"SUCCESSFUL_TRANSACTION", "COMPLETED_TRANSACTION", "PAYMENT_COMPLETED"}
+
+
+def _monnify_access_token() -> str:
+    """Authenticate with Monnify using Basic auth (API key as user, secret as password)."""
+    import base64
+    creds = base64.b64encode(
+        f"{settings.MONNIFY_API_KEY}:{settings.MONNIFY_SECRET_KEY}".encode()
+    ).decode()
+    with httpx.Client(timeout=PAYSTACK_TIMEOUT) as client:
+        res = client.post(
+            f"{settings.MONNIFY_BASE_URL}/api/v1/auth/login",
+            headers={"Authorization": f"Basic {creds}"},
+        )
+        res.raise_for_status()
+        body = res.json()
+    token = ((body.get("responseBody") or {}).get("accessToken") or "")
+    if not token:
+        raise HTTPException(502, "Could not authenticate with Monnify.")
+    return token
+
+
+@router.post("/webhooks/monnify")
+async def monnify_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Receive Monnify notifications and confirm successful payments.
+
+    Live notifications carry a monnify-signature header (HMAC-SHA512 of the raw
+    body using the secret key). Monnify sandbox does not sign notifications.
+    """
+    raw = await request.body()
+    sig = request.headers.get("monnify-signature")
+    if sig:
+        if not sec.verify_monnify_signature(raw, sig):
+            raise HTTPException(401, "Bad signature")
+    elif not settings.monnify_sandbox or not settings.monnify_configured:
+        raise HTTPException(401, "Missing signature")
+
+    try:
+        event = await request.json()
+    except Exception:
+        raise HTTPException(400, "Bad JSON")
+    if not isinstance(event, dict):
+        raise HTTPException(400, "Bad JSON")
+
+    event_type = str(event.get("eventType") or "").upper()
+    data = event.get("eventData") if isinstance(event.get("eventData"), dict) else {}
+    reference = str(data.get("paymentReference") or "")
+    audit(
+        db, "monnify", "webhook.monnify", "payment", reference or event_type,
+        None, {"eventType": event_type, "paymentStatus": data.get("paymentStatus")},
+        "Webhook received",
+    )
+
+    if event_type not in MONNIFY_SUCCESS_EVENTS:
+        db.commit()
+        return {"ok": True, "ignored": True, "eventType": event_type}
+    if str(data.get("paymentStatus") or "PAID").upper() not in ("PAID", "SUCCESS", "SUCCESSFUL"):
+        db.commit()
+        return {"ok": True, "ignored": True}
+    if not reference:
+        raise HTTPException(400, "Missing paymentReference")
+
+    # Live mode: confirm the transaction with Monnify before giving value.
+    if not settings.monnify_sandbox:
+        token = _monnify_access_token()
+        with httpx.Client(timeout=PAYSTACK_TIMEOUT) as client:
+            res = client.get(
+                f"{settings.MONNIFY_BASE_URL}/api/v1/merchant/transactions/"
+                f"transaction-status-by-reference/{reference}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        body = res.json() if res.status_code < 400 else {}
+        tx = body.get("responseBody") or {}
+        if str(tx.get("paymentStatus") or "").upper() != "PAID":
+            db.commit()
+            return {"ok": True, "ignored": True, "reason": "not_confirmed_by_monnify"}
+        data = {**data, "amountPaid": tx.get("amountPaid", data.get("amountPaid"))}
+
+    pay = db.query(Payment).filter(Payment.paystack_reference == reference).first()
+    o = db.query(Order).get(pay.order_id) if pay else None
+    if not o:
+        db.commit()
+        return {"ok": True, "ignored": True, "reason": "unknown_reference"}
+
+    try:
+        amount = round(float(data.get("amountPaid") or data.get("amount") or 0) * 100)
+    except (TypeError, ValueError):
+        amount = 0
+    changed = _apply_success(
+        db, o, reference, amount,
+        {"order_id": o.id, "order_no": o.order_no}, provider="monnify",
+    )
     if changed:
         _queue_order_email(background_tasks, db, o)
     return {"ok": True, "duplicate": not changed}

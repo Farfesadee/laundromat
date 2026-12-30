@@ -27,6 +27,11 @@ class Settings:
     JWT_ACCESS_MINUTES: int = _env_int("JWT_ACCESS_MINUTES", 15)
     JWT_REFRESH_DAYS: int = _env_int("JWT_REFRESH_DAYS", 7)
     PAYSTACK_CALLBACK_URL: str = _env("PAYSTACK_CALLBACK_URL", "http://localhost:3000/checkout/callback")
+    MONNIFY_BASE_URL: str = _env("MONNIFY_BASE_URL", "https://sandbox.monnify.com").rstrip("/")
+    MONNIFY_API_KEY: str = _env("MONNIFY_API_KEY", "")
+    MONNIFY_SECRET_KEY: str = _env("MONNIFY_SECRET_KEY", "")
+    MONNIFY_CONTRACT_CODE: str = _env("MONNIFY_CONTRACT_CODE", "")
+    MONNIFY_CALLBACK_URL: str = _env("MONNIFY_CALLBACK_URL", "http://localhost:3000/checkout/callback")
     FRONTEND_URL: str = _env("FRONTEND_URL", "http://localhost:3000").rstrip("/")
     PUBLIC_API_URL: str = _env("PUBLIC_API_URL", "http://localhost:8000/api/v1").rstrip("/")
     GOOGLE_CLIENT_ID: str = _env("GOOGLE_CLIENT_ID", "")
@@ -95,6 +100,18 @@ class Settings:
         if self.is_local:
             return key.startswith("sk_")
         return key.startswith(("sk_test_", "sk_live_")) and key != "sk_test_unconfigured"
+
+    @property
+    def monnify_configured(self) -> bool:
+        return bool(
+            self.MONNIFY_API_KEY.strip()
+            and self.MONNIFY_SECRET_KEY.strip()
+            and self.MONNIFY_BASE_URL.strip()
+        )
+
+    @property
+    def monnify_sandbox(self) -> bool:
+        return "sandbox" in self.MONNIFY_BASE_URL.lower()
 
     @property
     def google_oauth_configured(self) -> bool:

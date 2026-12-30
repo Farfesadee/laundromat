@@ -139,3 +139,52 @@ def test_webhook_replay_and_mismatch():
     raw2 = json.dumps(event2).encode()
     hd2 = {"x-paystack-signature": _sign(raw2), "Content-Type": "application/json"}
     assert c.post("/api/v1/webhooks/paystack", content=raw2, headers=hd2).status_code == 409
+
+
+def test_monnify_webhook_confirms_payment_and_is_idempotent():
+    c = _client(); h = _staff(c)
+    old_key, old_api = settings.MONNIFY_SECRET_KEY, settings.MONNIFY_API_KEY
+    settings.MONNIFY_SECRET_KEY = "monnify-test-secret"
+    settings.MONNIFY_API_KEY = "MK_TEST_EXAMPLE"
+    try:
+        assert c.post("/api/v1/webhooks/monnify", json={"eventType": "SUCCESSFUL_TRANSACTION",
+                      "eventData": {"paymentReference": "BAD", "amountPaid": 100}},
+                      headers={"monnify-signature": "bad"}).status_code == 401
+
+        r = c.post("/api/v1/orders", json={"phone": "+2348031234598", "preferred_name": "Monnify",
+                                           "washes": 2, "channel": "online"}, headers=h)
+        assert r.status_code == 200, r.text
+        oid, total = r.json()["id"], r.json()["total"]
+        ref = "MNFY-LMT-TEST-1"
+        db = SessionLocal()
+        try:
+            from app.models import Payment
+            db.add(Payment(store_id=settings.STORE_ID, order_id=oid, method="monnify",
+                           amount=total, kind="payment", status="pending",
+                           paystack_reference=ref))
+            db.commit()
+        finally:
+            db.close()
+
+        event = {"eventType": "SUCCESSFUL_TRANSACTION",
+                 "eventData": {"paymentReference": ref, "amountPaid": total / 100,
+                               "paymentStatus": "PAID"}}
+        raw = json.dumps(event, separators=(",", ":")).encode()
+        sig = hmac.new(settings.MONNIFY_SECRET_KEY.encode(), raw, hashlib.sha512).hexdigest()
+        hd = {"monnify-signature": sig, "Content-Type": "application/json"}
+        first = c.post("/api/v1/webhooks/monnify", content=raw, headers=hd)
+        assert first.status_code == 200, first.text
+        assert first.json().get("duplicate") is False
+        queued = [u for u in c.get("/api/v1/queue", headers=h).json() if u["order_id"] == oid]
+        assert len(queued) == 2
+        second = c.post("/api/v1/webhooks/monnify", content=raw, headers=hd)
+        assert second.status_code == 200 and second.json().get("duplicate") is True
+        other = {"eventType": "SETTLEMENT_COMPLETED", "eventData": {"paymentReference": ref}}
+        raw2 = json.dumps(other, separators=(",", ":")).encode()
+        hd2 = {"monnify-signature": hmac.new(settings.MONNIFY_SECRET_KEY.encode(), raw2,
+               hashlib.sha512).hexdigest(), "Content-Type": "application/json"}
+        ignored = c.post("/api/v1/webhooks/monnify", content=raw2, headers=hd2)
+        assert ignored.status_code == 200 and ignored.json().get("ignored") is True
+    finally:
+        settings.MONNIFY_SECRET_KEY = old_key
+        settings.MONNIFY_API_KEY = old_api

@@ -177,6 +177,22 @@ def verify_paystack_signature(raw_body: bytes, signature: str | None) -> bool:
     return hmac.compare_digest(digest, signature)
 
 
+def verify_monnify_signature(raw_body: bytes, signature: str | None) -> bool:
+    """Verify Monnify's monnify-signature header (HMAC-SHA512 hex of raw body).
+
+    Monnify only sends this header on live notifications; sandbox is unsigned.
+    """
+    if not signature or not settings.MONNIFY_SECRET_KEY:
+        return False
+    value = signature.strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{128}", value):
+        return False
+    digest = hmac.new(
+        settings.MONNIFY_SECRET_KEY.encode("utf-8"), raw_body, hashlib.sha512
+    ).hexdigest()
+    return hmac.compare_digest(digest, value)
+
+
 def random_dev_pin() -> str:
     return f"{secrets.randbelow(9000) + 1000:04d}"
 
