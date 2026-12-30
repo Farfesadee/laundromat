@@ -31,7 +31,7 @@ type StoreItem = {
 
 type CartLine = StoreItem & { qty: number };
 
-type PaymentMethod = 'paystack' | 'monnify' | 'counter';
+type PaymentMethod = 'paystack' | 'monnify';
 
 const CART_KEY = 'laundromat_store_cart_v1';
 const MAX_QTY = 50;
@@ -159,7 +159,7 @@ export default function StorePage() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [method, setMethod] = useState<PaymentMethod>('counter');
+  const [method, setMethod] = useState<PaymentMethod>('monnify');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [done, setDone] = useState<any>(null);
@@ -189,14 +189,10 @@ export default function StorePage() {
       const providers: string[] = status.value.online_providers || (status.value.payments_online ? ['paystack'] : []);
       setPaymentsOnline(Boolean(status.value.payments_online));
       setOnlineProviders(providers);
-      setMethod(
-        providers.includes('paystack') ? 'paystack'
-          : providers.includes('monnify') ? 'monnify' : 'counter',
-      );
+      setMethod(providers.includes('monnify') ? 'monnify' : 'paystack');
     } else {
       setPaymentsOnline(false);
       setOnlineProviders([]);
-      setMethod('counter');
     }
     setLoading(false);
   }
@@ -204,6 +200,16 @@ export default function StorePage() {
   useEffect(() => {
     loadCatalogue();
   }, []);
+
+  useEffect(() => {
+    const u = user as any;
+    if (!u) return;
+    const fullName = u.preferred_name || [u.first_name, u.last_name].filter(Boolean).join(' ');
+    if (fullName && !name) setName(fullName);
+    if (u.phone && !phone) setPhone(u.phone);
+    if (u.email && !email) setEmail(u.email);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   useEffect(() => {
     try {
@@ -350,7 +356,7 @@ export default function StorePage() {
       setFormError('Enter a valid phone number so the counter can reach you.');
       return;
     }
-    const online = method !== 'counter' && paymentsOnline;
+    const online = paymentsOnline;
     if (online && !validEmail(email)) {
       setFormError('Enter a valid email address for your online receipt.');
       return;
@@ -843,7 +849,7 @@ export default function StorePage() {
                     />
                     <div>
                       <label htmlFor="store-email" className="label mb-1.5 block">
-                        Email {method !== 'counter' && paymentsOnline ? '(required for online payment)' : '(optional)'}
+                        Email (required for receipt)
                       </label>
                       <input
                         id="store-email"
@@ -885,31 +891,9 @@ export default function StorePage() {
                           </label>
                         );
                       })}
-                      <label
-                        className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${
-                          method === 'counter' || !paymentsOnline
-                            ? 'border-accent bg-accent-soft'
-                            : 'border-line bg-white'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="store-payment"
-                          className="mt-0.5"
-                          checked={method === 'counter' || !paymentsOnline}
-                          onChange={() => setMethod('counter')}
-                        />
-                        <span>
-                          <span className="block font-semibold text-ink">Pay at the counter</span>
-                          <span className="mt-0.5 block text-xs leading-5 text-muted">
-                            Reserve now, then pay when you collect your order.
-                          </span>
-                        </span>
-                      </label>
                       {!paymentsOnline && (
-                        <p className="text-[11px] leading-5 text-muted">
-                          Card payments are not available right now. Pay at the counter when you
-                          collect.
+                        <p className="text-[11px] leading-5 text-[#8d3f36]">
+                          Online payment is not available right now. Please try again later.
                         </p>
                       )}
                     </div>
@@ -921,24 +905,23 @@ export default function StorePage() {
                       className="btn w-full"
                       disabled={
                         busy ||
+                        !paymentsOnline ||
                         lines.length === 0 ||
                         !name.trim() ||
                         !phone ||
                         !isValidPhoneNumber(phone) ||
-                        (method !== 'counter' && paymentsOnline && !validEmail(email))
+                        !validEmail(email)
                       }
                     >
                       {busy
                         ? 'Placing order...'
-                        : method !== 'counter' && paymentsOnline
-                          ? `Pay ${kobo(total)} with ${method === 'monnify' ? 'Monnify' : 'Paystack'}`
-                          : `Place order for ${kobo(total)}`}
+                        : `Pay ${kobo(total)} with ${method === 'monnify' ? 'Monnify' : 'Paystack'}`}
                     </button>
-                    <p className="text-center text-[11px] leading-5 text-muted">
-                      {method !== 'counter' && paymentsOnline
-                        ? `Payment is confirmed by ${method === 'monnify' ? 'Monnify' : 'Paystack'} before the order is marked paid.`
-                        : 'You can pay by cash, transfer, or POS when you collect.'}
-                    </p>
+                    {paymentsOnline && (
+                      <p className="text-center text-[11px] leading-5 text-muted">
+                        Payment is confirmed by {method === 'monnify' ? 'Monnify' : 'Paystack'} before the order is marked paid.
+                      </p>
+                    )}
                   </form>
                 )}
               </>

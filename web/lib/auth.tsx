@@ -6,6 +6,8 @@ type User = {
   id?: string;
   role?: string;
   preferred_name?: string;
+  first_name?: string;
+  last_name?: string;
   name?: string;
   email?: string;
   phone?: string;
@@ -27,6 +29,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         id: me.id,
         role: me.role,
         preferred_name: me.preferred_name,
+        first_name: me.first_name,
+        last_name: me.last_name,
         name: me.name,
         email: me.email,
         phone: me.phone,

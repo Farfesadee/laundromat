@@ -13,6 +13,7 @@ log = logging.getLogger("spinease.email")
 def send_email(to: str, subject: str, text: str) -> bool:
     """Send one plain text email. Returns True when it was accepted."""
     if not to or "@" not in to or not settings.email_configured:
+        log.warning("Email skipped: recipient or SMTP settings missing (to=%s)", to)
         return False
     message = EmailMessage()
     message["Subject"] = subject
@@ -30,6 +31,7 @@ def send_email(to: str, subject: str, text: str) -> bool:
             if settings.SMTP_USER and settings.SMTP_PASSWORD:
                 client.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             client.send_message(message)
+        log.info("Email accepted by SMTP for %s", to)
         return True
     except Exception:
         log.exception("Could not send email to %s", to)

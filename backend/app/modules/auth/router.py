@@ -131,9 +131,13 @@ def password_reset_request(
         ))
         db.commit()
         link = f"{settings.FRONTEND_URL}/reset-password?token={token}"
-        background_tasks.add_task(
-            password_reset_email, c.email, c.preferred_name or c.first_name or "", link
+        sent = (
+            password_reset_email(c.email, c.preferred_name or c.first_name or "", link)
+            if settings.email_configured
+            else True
         )
+        if not sent:
+            raise HTTPException(502, "We could not send the reset email right now. Please try again.")
     return {"ok": True}
 
 

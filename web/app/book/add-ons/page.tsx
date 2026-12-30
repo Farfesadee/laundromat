@@ -21,7 +21,7 @@ function Inner() {
 
   useEffect(() => {
     api.services()
-      .then(s => setItems(s.filter(i => i.kind !== 'self_service_wash')))
+      .then(s => setItems(s.filter(i => i.kind === 'retail')))
       .catch((e: ApiError) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
@@ -33,11 +33,12 @@ function Inner() {
   return (
     <div className="max-w-md mx-auto">
       <BackLink href="/book" label="Back to services" />
-      <PageHeader kicker="Extras" title="Anything to enjoy?" sub={`${washes} wash${washes > 1 ? 'es' : ''} in your basket.`} />
+      <PageHeader kicker="Extras" title="Laundry essentials" sub={`${washes} wash${washes > 1 ? 'es' : ''} in your basket.`} />
       <Steps steps={['Washes', 'Extras', 'Pay', 'Track']} current={1} />
       {loading ? <><Skeleton /><Skeleton className="mt-2" /></> :
         error ? <ErrorBox message={error} retry={() => window.location.reload()} /> :
         <div className="card space-y-2">
+          {items.length === 0 && <p className="py-4 text-sm text-slate-500">No essentials available right now.</p>}
           {items.map(i => (
             <div key={i.id} className="flex justify-between items-center rounded-xl border border-slate-100 p-3">
               <div><p className="font-bold">{i.name}</p><p className="text-sm text-slate-500">{kobo(i.unit_price)}</p></div>

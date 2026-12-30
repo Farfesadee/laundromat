@@ -12,7 +12,6 @@ export const dynamic = 'force-dynamic';
 
 const PAYSTACK = 'Card (Paystack)';
 const MONNIFY = 'Card or transfer (Monnify)';
-const PAY_IN_STORE = ['Bank Transfer', 'POS (In-store)'];
 
 function Inner() {
   const sp = useSearchParams();
@@ -25,7 +24,7 @@ function Inner() {
   const [email, setEmail] = useState('');
   const [payOnline, setPayOnline] = useState(false);
   const [onlineProviders, setOnlineProviders] = useState<string[]>([]);
-  const [method, setMethod] = useState(PAY_IN_STORE[0]);
+  const [method, setMethod] = useState(MONNIFY);
   const [washPrice, setWashPrice] = useState(0);
   const [washPackages, setWashPackages] = useState<any[]>([]);
   const [catalogue, setCatalogue] = useState<any[]>([]);
@@ -57,8 +56,8 @@ function Inner() {
       const providers: string[] = s.online_providers || (s.payments_online ? ['paystack'] : []);
       setPayOnline(Boolean(s.payments_online));
       setOnlineProviders(providers);
-      if (providers.includes('paystack')) setMethod(PAYSTACK);
-      else if (providers.includes('monnify')) setMethod(MONNIFY);
+      if (providers.includes('monnify')) setMethod(MONNIFY);
+      else if (providers.includes('paystack')) setMethod(PAYSTACK);
     }).catch(() => {});
     api.storePromos().then(setPromos).catch(() => {});
   }, []);
@@ -66,7 +65,9 @@ function Inner() {
   useEffect(() => {
     const u = user as any;
     if (u) {
-      if (u.preferred_name && !name) setName(u.preferred_name);
+      const fullName = u.preferred_name || [u.first_name, u.last_name].filter(Boolean).join(' ');
+      if (fullName && !name) setName(fullName);
+      if (u.phone && !phone) setPhone(u.phone);
       if (u.email && !email) setEmail(u.email);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -76,8 +77,9 @@ function Inner() {
     ...(onlineProviders.includes('paystack') ? [PAYSTACK] : []),
     ...(onlineProviders.includes('monnify') ? [MONNIFY] : []),
   ];
-  const methods = payOnline ? [...onlineMethods, ...PAY_IN_STORE] : PAY_IN_STORE;
-  const payOnlineNow = method === PAYSTACK || method === MONNIFY;
+  const methods = payOnline ? onlineMethods : [];
+  const payOnlineNow = payOnline && methods.length > 0;
+  const profileComplete = Boolean(user && name && phone);
 
   const addonLines = useMemo(
     () =>
@@ -175,20 +177,28 @@ function Inner() {
             </div>
           )}
         </div>
-        <div className="grid gap-3">
-          <div><p className="label mb-1">Your name</p><input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="In-store name" /></div>
-          <PhoneField
-            id="checkout-phone"
-            label="Phone number"
-            value={phone}
-            onChange={setPhone}
-            hint="We use this to contact you about this order."
-          />
-        </div>
+        {profileComplete ? (
+          <div className="rounded-xl bg-slate-50 p-3 text-sm">
+            <p className="text-[11px] uppercase tracking-wide text-slate-400">Booking as</p>
+            <p className="font-semibold text-ink">{name}</p>
+            <p className="text-slate-600">{phone}</p>
+          </div>
+        ) : (
+          <div className="grid gap-3">
+            <div><p className="label mb-1">Your name</p><input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="Your name" /></div>
+            <PhoneField
+              id="checkout-phone"
+              label="Phone number"
+              value={phone}
+              onChange={setPhone}
+              hint="We use this to contact you about this order."
+            />
+          </div>
+        )}
         <div>
-          <p className="label mb-1">Email {payOnlineNow ? '' : '(optional)'}</p>
+          <p className="label mb-1">Email</p>
           <input className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
-          {payOnlineNow && <p className="text-[11px] text-slate-400 mt-1">Your receipt is sent to this address after payment.</p>}
+          <p className="text-[11px] text-slate-400 mt-1">Your receipt is sent to this address after payment.</p>
         </div>
         <div className="space-y-1.5">
           {methods.map(m => (
@@ -196,20 +206,25 @@ function Inner() {
               <input type="radio" checked={method === m} onChange={() => setMethod(m)} />{m}
             </label>
           ))}
+          {!payOnlineNow && (
+            <p className="rounded-lg border border-[#e7c9c4] bg-[#fbefed] p-3 text-sm text-[#8d3f36]">
+              Online payment is not available right now. Please try again later.
+            </p>
+          )}
         </div>
         {error && <ErrorBox message={error} />}
         {done ? (
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm">
             <p className="font-bold text-emerald-800">Order #{done.order_no} created</p>
             {done.payUrl
-              ? <><p className="mt-1">Complete payment with {done.provider || 'Paystack'}, then track your wash.</p><a className="btn w-full mt-2" href={done.payUrl}>Pay with {done.provider || 'Paystack'}</a></>
-              : <p className="mt-1">Pay {kobo(done.total)} in-store when you arrive.</p>}
+              ? <><p className="mt-1">Complete payment with {done.provider || 'Monnify'}, then track your wash.</p><a className="btn w-full mt-2" href={done.payUrl}>Pay with {done.provider || 'Monnify'}</a></>
+              : <p className="mt-1">{done.payError || 'We could not start online payment. Please try again.'}</p>}
             <a className="mt-2 flex items-center justify-center gap-1 text-center font-semibold text-accent" href="/orders">Track my washes <ArrowRightIcon className="w-4 h-4" /></a>
           </div>
         ) : (
-          <button className="btn w-full" disabled={busy || !phone || !isValidPhoneNumber(phone) || !name || (payOnlineNow && !email)} onClick={pay}>{busy ? 'Creating order…' : payOnlineNow ? `Pay ${kobo(total)}` : `Place order · pay in store`}</button>
+          <button className="btn w-full" disabled={busy || !payOnlineNow || !phone || !isValidPhoneNumber(phone) || !name || !email} onClick={pay}>{busy ? 'Creating order…' : `Pay ${kobo(total)}`}</button>
         )}
-        {payOnline && <p className="text-[11px] text-slate-400 text-center">Secure online payment · verified by server webhook</p>}
+        {payOnlineNow && <p className="text-[11px] text-slate-400 text-center">Secure online payment · verified by server webhook</p>}
       </div>
     </div>
   );
