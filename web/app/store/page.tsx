@@ -31,7 +31,7 @@ type StoreItem = {
 
 type CartLine = StoreItem & { qty: number };
 
-type PaymentMethod = 'card' | 'counter';
+type PaymentMethod = 'paystack' | 'monnify' | 'counter';
 
 const CART_KEY = 'laundromat_store_cart_v1';
 const MAX_QTY = 50;
@@ -145,6 +145,7 @@ export default function StorePage() {
     user?.role === 'owner' || user?.role === 'super_admin' ? '/admin' : '/staff';
   const [items, setItems] = useState<StoreItem[]>([]);
   const [paymentsOnline, setPaymentsOnline] = useState(false);
+  const [onlineProviders, setOnlineProviders] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [catalogueLoaded, setCatalogueLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -185,10 +186,16 @@ export default function StorePage() {
       );
     }
     if (status.status === 'fulfilled') {
+      const providers: string[] = status.value.online_providers || (status.value.payments_online ? ['paystack'] : []);
       setPaymentsOnline(Boolean(status.value.payments_online));
-      setMethod(status.value.payments_online ? 'card' : 'counter');
+      setOnlineProviders(providers);
+      setMethod(
+        providers.includes('paystack') ? 'paystack'
+          : providers.includes('monnify') ? 'monnify' : 'counter',
+      );
     } else {
       setPaymentsOnline(false);
+      setOnlineProviders([]);
       setMethod('counter');
     }
     setLoading(false);
@@ -343,9 +350,9 @@ export default function StorePage() {
       setFormError('Enter a valid phone number so the counter can reach you.');
       return;
     }
-    const card = method === 'card' && paymentsOnline;
-    if (card && !validEmail(email)) {
-      setFormError('Enter a valid email address for your Paystack receipt.');
+    const online = method !== 'counter' && paymentsOnline;
+    if (online && !validEmail(email)) {
+      setFormError('Enter a valid email address for your online receipt.');
       return;
     }
 
@@ -362,30 +369,32 @@ export default function StorePage() {
           email: email.trim() || undefined,
           washes: 0,
           type: 'retail',
-          channel: card ? 'online' : 'in_store',
+          channel: online ? 'online' : 'in_store',
           items: lines.map((line) => ({ service_id: line.id, qty: line.qty })),
           idempotency_key: idempotencyKey.current,
         },
         tokens.get(),
       );
 
-      if (!card) {
+      if (!online) {
         setDone({ ...order, cardAttempt: false, payUrl: null });
         setCart({});
         setCheckoutOpen(false);
         return;
       }
 
+      const provider = method === 'monnify' ? 'Monnify' : 'Paystack';
       try {
         const init = await api.post<any>(
-          '/payments/paystack/initialize',
-          { order_id: order.id, email: email.trim() },
+          method === 'monnify' ? '/payments/monnify/initialize' : '/payments/paystack/initialize',
+          { order_id: order.id, email: email.trim(), name: name.trim() },
           tokens.get(),
         );
         setDone({
           ...order,
           cardAttempt: true,
-          payUrl: init.authorization_url,
+          provider,
+          payUrl: init.checkout_url || init.authorization_url,
           reference: init.reference,
         });
       } catch (e) {
@@ -414,7 +423,7 @@ export default function StorePage() {
 
   async function retryCardPayment() {
     if (!done || !validEmail(email)) {
-      setFormError('Enter a valid email address for your Paystack receipt.');
+      setFormError('Enter a valid email address for your online receipt.');
       setCheckoutOpen(true);
       return;
     }
@@ -422,8 +431,8 @@ export default function StorePage() {
     setFormError('');
     try {
       const init = await api.post<any>(
-        '/payments/paystack/initialize',
-        { order_id: done.id, email: email.trim() },
+        done.provider === 'Monnify' ? '/payments/monnify/initialize' : '/payments/paystack/initialize',
+        { order_id: done.id, email: email.trim(), name: name.trim() },
         tokens.get(),
       );
       setDone({
@@ -745,7 +754,7 @@ export default function StorePage() {
                 )}
                 {done.payUrl ? (
                   <a className="btn mt-3 w-full" href={done.payUrl}>
-                    Pay {kobo(done.total)} with Paystack
+                    Pay {kobo(done.total)} with {done.provider || 'Paystack'}
                     <ArrowRightIcon className="h-4 w-4" />
                   </a>
                 ) : done.cardAttempt ? (
@@ -834,7 +843,7 @@ export default function StorePage() {
                     />
                     <div>
                       <label htmlFor="store-email" className="label mb-1.5 block">
-                        Email {method === 'card' && paymentsOnline ? '(required for card)' : '(optional)'}
+                        Email {method !== 'counter' && paymentsOnline ? '(required for online payment)' : '(optional)'}
                       </label>
                       <input
                         id="store-email"
@@ -848,29 +857,34 @@ export default function StorePage() {
                     </div>
 
                     <div className="space-y-2">
-                      {paymentsOnline && (
-                        <label
-                          className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${
-                            method === 'card'
-                              ? 'border-accent bg-accent-soft'
-                              : 'border-line bg-white'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="store-payment"
-                            className="mt-0.5"
-                            checked={method === 'card'}
-                            onChange={() => setMethod('card')}
-                          />
-                          <span>
-                            <span className="block font-semibold text-ink">Card (Paystack)</span>
-                            <span className="mt-0.5 block text-xs leading-5 text-muted">
-                              Pay now and show your receipt at the counter.
+                      {paymentsOnline && onlineProviders.map((provider) => {
+                        const id: PaymentMethod = provider === 'monnify' ? 'monnify' : 'paystack';
+                        const label = provider === 'monnify' ? 'Card or transfer (Monnify)' : 'Card (Paystack)';
+                        return (
+                          <label
+                            key={id}
+                            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${
+                              method === id
+                                ? 'border-accent bg-accent-soft'
+                                : 'border-line bg-white'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="store-payment"
+                              className="mt-0.5"
+                              checked={method === id}
+                              onChange={() => setMethod(id)}
+                            />
+                            <span>
+                              <span className="block font-semibold text-ink">{label}</span>
+                              <span className="mt-0.5 block text-xs leading-5 text-muted">
+                                Pay now and show your receipt at the counter.
+                              </span>
                             </span>
-                          </span>
-                        </label>
-                      )}
+                          </label>
+                        );
+                      })}
                       <label
                         className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${
                           method === 'counter' || !paymentsOnline
@@ -911,18 +925,18 @@ export default function StorePage() {
                         !name.trim() ||
                         !phone ||
                         !isValidPhoneNumber(phone) ||
-                        (method === 'card' && paymentsOnline && !validEmail(email))
+                        (method !== 'counter' && paymentsOnline && !validEmail(email))
                       }
                     >
                       {busy
                         ? 'Placing order...'
-                        : method === 'card' && paymentsOnline
-                          ? `Pay ${kobo(total)} with Paystack`
+                        : method !== 'counter' && paymentsOnline
+                          ? `Pay ${kobo(total)} with ${method === 'monnify' ? 'Monnify' : 'Paystack'}`
                           : `Place order for ${kobo(total)}`}
                     </button>
                     <p className="text-center text-[11px] leading-5 text-muted">
-                      {method === 'card' && paymentsOnline
-                        ? 'Payment is confirmed by Paystack before the order is marked paid.'
+                      {method !== 'counter' && paymentsOnline
+                        ? `Payment is confirmed by ${method === 'monnify' ? 'Monnify' : 'Paystack'} before the order is marked paid.`
                         : 'You can pay by cash, transfer, or POS when you collect.'}
                     </p>
                   </form>

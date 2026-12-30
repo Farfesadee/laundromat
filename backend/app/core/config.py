@@ -110,6 +110,10 @@ class Settings:
         )
 
     @property
+    def monnify_checkout_configured(self) -> bool:
+        return self.monnify_configured and bool(self.MONNIFY_CONTRACT_CODE.strip())
+
+    @property
     def monnify_sandbox(self) -> bool:
         return "sandbox" in self.MONNIFY_BASE_URL.lower()
 

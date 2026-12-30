@@ -23,7 +23,7 @@ function Inner() {
     let cancelled = false;
     (async () => {
       try {
-        const r = await api.get<any>(`/payments/paystack/verify?reference=${encodeURIComponent(reference)}`);
+        const r = await api.get<any>(`/payments/verify?reference=${encodeURIComponent(reference)}`);
         if (cancelled) return;
         if (r.ok) {
           const isRetail = r.order_type === 'retail';
@@ -36,7 +36,7 @@ function Inner() {
           );
         } else {
           setState('pending');
-          setMessage('Payment is not confirmed yet. This page updates as soon as Paystack confirms it.');
+          setMessage('Payment is not confirmed yet. This page updates as soon as the payment provider confirms it.');
         }
       } catch (e) {
         if (cancelled) return;

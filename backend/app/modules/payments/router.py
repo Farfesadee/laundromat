@@ -108,7 +108,7 @@ def _apply_success(
     return True
 
 
-PAYMENT_METHODS = ("cash", "transfer", "pos", "paystack_card", "card")
+PAYMENT_METHODS = ("cash", "transfer", "pos", "paystack_card", "monnify", "card")
 
 
 def _queue_order_email(background_tasks: BackgroundTasks, db: Session, order: Order) -> None:
@@ -403,6 +403,125 @@ async def monnify_webhook(
     if changed:
         _queue_order_email(background_tasks, db, o)
     return {"ok": True, "duplicate": not changed}
+
+
+@router.post("/payments/monnify/initialize")
+def monnify_init(body: dict, db: Session = Depends(get_db), p: dict = Depends(get_current_principal)):
+    if not settings.monnify_checkout_configured:
+        raise HTTPException(503, "Monnify payments are not available right now. Choose another method.")
+    o = _order_for(db, body.get("order_id", ""), p)
+    if o.status == "cancelled":
+        raise HTTPException(409, "This order has been cancelled. Please start a new booking.")
+    if o.payment_status == "paid":
+        raise HTTPException(409, "This order is already paid. You can track it from My washes.")
+    if int(o.total) <= 0:
+        raise HTTPException(400, "This order has no total to charge. Please add an item first.")
+
+    customer = db.query(Customer).get(o.customer_id)
+    email = (body.get("email") or (customer.email if customer else "") or "").strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(400, "Enter a valid email address to pay online.")
+    name = (body.get("name") or (customer.preferred_name if customer else "")
+            or (customer.first_name if customer else "") or "").strip() or email.split("@")[0]
+    if customer and not customer.email:
+        customer.email = email
+        db.commit()
+
+    reference = f"MNFY-LMT-{o.order_no}-{uuid.uuid4().hex[:10]}"
+    db.add(Payment(store_id=o.store_id, order_id=o.id, method="monnify",
+                   amount=int(o.total), kind="payment", status="pending",
+                   paystack_reference=reference))
+    db.commit()
+
+    payload = {
+        "amount": int(o.total) / 100,
+        "customerName": name,
+        "customerEmail": email,
+        "paymentReference": reference,
+        "paymentDescription": f"SpinEase order {o.order_no}",
+        "currencyCode": "NGN",
+        "contractCode": settings.MONNIFY_CONTRACT_CODE,
+        "redirectUrl": settings.MONNIFY_CALLBACK_URL,
+        "metadata": {"order_id": o.id, "order_no": o.order_no,
+                     "washes": _washes_for(db, o)},
+    }
+    try:
+        token = _monnify_access_token()
+        with httpx.Client(timeout=PAYSTACK_TIMEOUT) as client:
+            res = client.post(
+                f"{settings.MONNIFY_BASE_URL}/api/v1/merchant/transactions/init-transaction",
+                json=payload, headers={"Authorization": f"Bearer {token}"},
+            )
+        data = res.json()
+    except (httpx.HTTPError, ValueError):
+        _mark_failed(db, reference)
+        raise HTTPException(502, "We could not reach the payment provider. Please try again.")
+    checkout = ((data.get("responseBody") or {}).get("checkoutUrl") or "")
+    if res.status_code >= 400 or not data.get("requestSuccessful") or not checkout:
+        _mark_failed(db, reference)
+        raise HTTPException(502, "We could not start Monnify payment. Please try another method.")
+    return {"authorization_url": checkout, "checkout_url": checkout,
+            "reference": reference, "amount": int(o.total), "email": email}
+
+
+@router.get("/payments/monnify/verify")
+def monnify_verify(
+    background_tasks: BackgroundTasks,
+    reference: str = Query(..., min_length=6),
+    db: Session = Depends(get_db),
+):
+    """Verify a Monnify payment directly with Monnify. Safe to call twice."""
+    if not settings.monnify_configured:
+        raise HTTPException(503, "Monnify payments are not available right now.")
+    pay = db.query(Payment).filter(Payment.paystack_reference == reference).first()
+    if not pay:
+        raise HTTPException(404, "We could not find that payment.")
+    o = db.query(Order).get(pay.order_id)
+    if not o:
+        raise HTTPException(404, "We could not find that order. It may have been removed.")
+    try:
+        token = _monnify_access_token()
+        with httpx.Client(timeout=PAYSTACK_TIMEOUT) as client:
+            res = client.get(
+                f"{settings.MONNIFY_BASE_URL}/api/v1/merchant/transactions/"
+                f"transaction-status-by-reference/{reference}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        data = res.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "We could not reach the payment provider. Please try again.")
+    tx = data.get("responseBody") or {}
+    status = str(tx.get("paymentStatus") or "").upper()
+    if status not in ("PAID", "SUCCESS", "SUCCESSFUL"):
+        return {"ok": False, "payment_status": status or "pending",
+                "order_id": o.id, "order_no": o.order_no}
+    try:
+        amount = round(float(tx.get("amountPaid") or 0) * 100)
+    except (TypeError, ValueError):
+        amount = 0
+    changed = _apply_success(
+        db, o, reference, amount, {"order_id": o.id, "order_no": o.order_no},
+        provider="monnify",
+    )
+    if changed:
+        _queue_order_email(background_tasks, db, o)
+    return {"ok": True, "order_id": o.id, "order_no": o.order_no,
+            "order_type": o.type, "status": o.status, "payment_status": o.payment_status}
+
+
+@router.get("/payments/verify")
+def payment_verify(
+    background_tasks: BackgroundTasks,
+    reference: str = Query(..., min_length=6),
+    db: Session = Depends(get_db),
+):
+    """Verify a callback reference for whichever provider started the payment."""
+    pay = db.query(Payment).filter(Payment.paystack_reference == reference).first()
+    if not pay:
+        raise HTTPException(404, "We could not find that payment.")
+    if pay.method == "monnify" or reference.startswith("MNFY-"):
+        return monnify_verify(background_tasks, reference, db)
+    return paystack_verify(background_tasks, reference, db)
 
 
 @router.post("/payments/{pid}/refund")

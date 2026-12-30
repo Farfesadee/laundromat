@@ -104,7 +104,7 @@ export const api = {
   publicQueue: () => req<{ now_serving: any[]; coming_up: any[] }>(`/queue/public`),
   services: () => req<{ id: string; kind: string; name: string; unit_price: number }[]>(`/services`),
   storeCatalogue: () => req<{ id: string; kind: string; name: string; unit_price: number }[]>(`/store/catalogue`),
-  storeStatus: () => req<{ accepting: boolean; dropoff_open: boolean; dropoff_capacity: number; wait_minutes: number | null; payments_online: boolean }>(`/store/status`),
+  storeStatus: () => req<{ accepting: boolean; dropoff_open: boolean; dropoff_capacity: number; wait_minutes: number | null; payments_online: boolean; online_providers?: string[] }>(`/store/status`),
   storePromos: () => req<{ id: string; name: string; percent: number; applies_to: string }[]>(`/store/promos`),
 };
 

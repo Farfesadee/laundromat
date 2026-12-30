@@ -148,7 +148,13 @@ def store_status(db: Session = Depends(get_db)):
             "queue_close": hours["closes_at"],
             "washes_start": hours["washes_start_at"],
             "day": hours["day"],
-            "payments_online": bool(_s.paystack_configured)}
+            "payments_online": bool(_s.paystack_configured or _s.monnify_checkout_configured),
+            "online_providers": [
+                name for name, ok in (
+                    ("paystack", _s.paystack_configured),
+                    ("monnify", _s.monnify_checkout_configured),
+                ) if ok
+            ]}
 
 @store.patch("/status")
 def store_patch(body: dict, db: Session = Depends(get_db), p: dict = Depends(require_capability(CAP_QUEUE_MANAGE))):

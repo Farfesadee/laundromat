@@ -10,7 +10,8 @@ import { PhoneField, isValidPhoneNumber } from '../../components/phone-field';
 
 export const dynamic = 'force-dynamic';
 
-const CARD = 'Card (Paystack)';
+const PAYSTACK = 'Card (Paystack)';
+const MONNIFY = 'Card or transfer (Monnify)';
 const PAY_IN_STORE = ['Bank Transfer', 'POS (In-store)'];
 
 function Inner() {
@@ -23,6 +24,7 @@ function Inner() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [payOnline, setPayOnline] = useState(false);
+  const [onlineProviders, setOnlineProviders] = useState<string[]>([]);
   const [method, setMethod] = useState(PAY_IN_STORE[0]);
   const [washPrice, setWashPrice] = useState(0);
   const [washPackages, setWashPackages] = useState<any[]>([]);
@@ -52,8 +54,11 @@ function Inner() {
     }).catch(() => {});
     api.get<{ packages: any[] }>('/store/packages').then(d => setWashPackages(d.packages || [])).catch(() => {});
     api.storeStatus().then(s => {
+      const providers: string[] = s.online_providers || (s.payments_online ? ['paystack'] : []);
       setPayOnline(Boolean(s.payments_online));
-      if (s.payments_online) setMethod(CARD);
+      setOnlineProviders(providers);
+      if (providers.includes('paystack')) setMethod(PAYSTACK);
+      else if (providers.includes('monnify')) setMethod(MONNIFY);
     }).catch(() => {});
     api.storePromos().then(setPromos).catch(() => {});
   }, []);
@@ -67,7 +72,12 @@ function Inner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  const methods = payOnline ? [CARD, ...PAY_IN_STORE] : PAY_IN_STORE;
+  const onlineMethods = [
+    ...(onlineProviders.includes('paystack') ? [PAYSTACK] : []),
+    ...(onlineProviders.includes('monnify') ? [MONNIFY] : []),
+  ];
+  const methods = payOnline ? [...onlineMethods, ...PAY_IN_STORE] : PAY_IN_STORE;
+  const payOnlineNow = method === PAYSTACK || method === MONNIFY;
 
   const addonLines = useMemo(
     () =>
@@ -111,17 +121,21 @@ function Inner() {
   async function pay() {
     setBusy(true); setError('');
     try {
-      const card = method === CARD;
       const order = await api.post<any>('/orders', {
         phone: phone || undefined, preferred_name: name || undefined, email: email || undefined,
-        washes, type, channel: card ? 'online' : 'in_store',
+        washes, type, channel: payOnlineNow ? 'online' : 'in_store',
         wash_packages: washLines.map(({ service_id, qty }) => ({ service_id, qty })),
         items: addons,
       }, tokens.get());
-      if (card) {
+      if (method === PAYSTACK) {
         const init = await api.post<any>('/payments/paystack/initialize',
           { order_id: order.id, email }, tokens.get());
-        setDone({ ...order, payUrl: init.authorization_url, reference: init.reference });
+        setDone({ ...order, payUrl: init.authorization_url, reference: init.reference, provider: 'Paystack' });
+      } else if (method === MONNIFY) {
+        const init = await api.post<any>('/payments/monnify/initialize',
+          { order_id: order.id, email, name }, tokens.get());
+        setDone({ ...order, payUrl: init.checkout_url || init.authorization_url,
+                  reference: init.reference, provider: 'Monnify' });
       } else {
         setDone({ ...order, payUrl: null });
       }
@@ -172,9 +186,9 @@ function Inner() {
           />
         </div>
         <div>
-          <p className="label mb-1">Email {payOnline ? '' : '(optional)'}</p>
+          <p className="label mb-1">Email {payOnlineNow ? '' : '(optional)'}</p>
           <input className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
-          {payOnline && <p className="text-[11px] text-slate-400 mt-1">Paystack sends your receipt to this address.</p>}
+          {payOnlineNow && <p className="text-[11px] text-slate-400 mt-1">Your receipt is sent to this address after payment.</p>}
         </div>
         <div className="space-y-1.5">
           {methods.map(m => (
@@ -188,14 +202,14 @@ function Inner() {
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm">
             <p className="font-bold text-emerald-800">Order #{done.order_no} created</p>
             {done.payUrl
-              ? <><p className="mt-1">Complete payment with Paystack, then track your wash.</p><a className="btn w-full mt-2" href={done.payUrl}>Pay with Paystack</a></>
+              ? <><p className="mt-1">Complete payment with {done.provider || 'Paystack'}, then track your wash.</p><a className="btn w-full mt-2" href={done.payUrl}>Pay with {done.provider || 'Paystack'}</a></>
               : <p className="mt-1">Pay {kobo(done.total)} in-store when you arrive.</p>}
             <a className="mt-2 flex items-center justify-center gap-1 text-center font-semibold text-accent" href="/orders">Track my washes <ArrowRightIcon className="w-4 h-4" /></a>
           </div>
         ) : (
-          <button className="btn w-full" disabled={busy || !phone || !isValidPhoneNumber(phone) || !name || (method === CARD && !email)} onClick={pay}>{busy ? 'Creating order…' : method === CARD ? `Pay ${kobo(total)}` : `Place order · pay in store`}</button>
+          <button className="btn w-full" disabled={busy || !phone || !isValidPhoneNumber(phone) || !name || (payOnlineNow && !email)} onClick={pay}>{busy ? 'Creating order…' : payOnlineNow ? `Pay ${kobo(total)}` : `Place order · pay in store`}</button>
         )}
-        <p className="text-[11px] text-slate-400 text-center">Secured by Paystack · verified by server webhook</p>
+        {payOnline && <p className="text-[11px] text-slate-400 text-center">Secure online payment · verified by server webhook</p>}
       </div>
     </div>
   );
