@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
-import { ChevronLeftIcon, ChevronRightIcon, InstagramIcon, TikTokIcon } from '../components/icons';
+import { ChevronLeftIcon, ChevronRightIcon, DryerIcon, InstagramIcon, TikTokIcon, WasherIcon } from '../components/icons';
 
 const PHOTOS = [
   { src: '/images/service-self-wash.jpg', alt: 'Speed Queen washers', caption: "Breathe. We've got the spin." },
@@ -14,11 +14,44 @@ const PHOTOS = [
   { src: '/images/spinease-lounge.jpg', alt: 'The bright lounge with sofas, plants and big windows', caption: 'Come as you are. Leave a little lighter.' },
 ];
 
-const OFFERS = [
-  { src: '/images/service-self-wash.jpg', alt: 'Speed Queen washers', title: 'Self-service wash', text: 'Load it, spin it, sip something while it turns.' },
-  { src: '/images/service-dropoff.jpg', alt: 'Clean towels in a blue basket', title: 'Drop-off', text: "Schedule too tight to stay? We've got you. Drop it off, we wash and dry, you collect." },
-  { src: '/images/service-cafe.jpg', alt: 'A hot coffee in a blue SpinEase cup', title: 'Café', text: 'Espresso to iced latte, and cold drinks from the fridge.' },
-  { src: '/images/service-essentials.jpg', alt: 'A display of detergent sachets, softener, stain remover, bleach, sponges, pegs and laundry bags', title: 'Laundry essentials', text: 'Detergent, hypo, stain treatment and softener, in case you forgot.' },
+const MAIN_OFFERS = [
+  {
+    src: '/images/service-self-wash.jpg',
+    alt: 'Speed Queen washers',
+    title: 'Self-service wash',
+    text: '₦4,000 a wash, 10 to 25 clothes, dry included, up to 10kg a load.',
+  },
+  {
+    src: '/images/service-dropoff.jpg',
+    alt: 'Clean towels in a blue laundry basket',
+    title: 'Drop-off',
+    text: 'From ₦5,500. 2 washes ₦10,500, washed and dried for you.',
+  },
+];
+
+const EXTRA_OFFERS = [
+  {
+    src: '/images/service-cafe.jpg',
+    alt: 'A hot coffee in a blue SpinEase cup',
+    title: 'Café',
+    text: 'Espresso to iced latte, and cold drinks from the fridge.',
+    tone: 'deep',
+  },
+  {
+    src: '/images/service-essentials.jpg',
+    alt: 'A display of detergent sachets, softener, stain remover, bleach, sponges, pegs and laundry bags',
+    title: 'Wash essentials',
+    text: 'Detergent, hypo, stain treatment and softener, in case you forgot.',
+    tone: 'pale',
+  },
+];
+
+const MACHINE_NUMBERS = [
+  { kind: 'WASHER', number: '1', caption: 'Washer 1 · Qty 1', Icon: WasherIcon },
+  { kind: 'WASHER', number: '2', caption: 'Washer 2 · Qty 1', Icon: WasherIcon },
+  { kind: 'WASHER', number: '3', caption: 'Washer 3 · Qty 1', Icon: WasherIcon },
+  { kind: 'DRYER', number: 'A', caption: 'Dryer A · Qty 1', Icon: DryerIcon },
+  { kind: 'DRYER', number: 'B', caption: 'Dryer B · Qty 1', Icon: DryerIcon },
 ];
 
 const STEPS = [
@@ -194,13 +227,16 @@ export default function Home() {
           <h2 className="text-[clamp(30px,4.2vw,46px)] font-medium leading-[1.08] tracking-[-0.02em] text-ink">
             Do it yourself, or leave it with us.
           </h2>
-          <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {OFFERS.map((item) => (
+          <div className="mt-9 grid gap-5 sm:grid-cols-2">
+            {MAIN_OFFERS.map((item) => (
               <article key={item.title} className="overflow-hidden rounded-[24px] bg-white">
-                <img src={item.src} alt={item.alt} loading="lazy" className="aspect-[4/3] w-full object-cover" />
-                <div className="px-5 pb-6 pt-4">
-                  <h3 className="text-[19px] font-medium leading-[1.3] text-ink">{item.title}</h3>
-                  <p className="mt-1.5 text-sm font-light leading-[1.65] text-slate">{item.text}</p>
+                <img src={item.src} alt={item.alt} loading="lazy" className="aspect-[16/10] w-full object-cover" />
+                <div className="px-6 pb-7 pt-5">
+                  <h3 className="text-[21px] font-medium leading-[1.3] text-ink">{item.title}</h3>
+                  <p className="mt-2 text-sm font-light leading-[1.65] text-slate">{item.text}</p>
+                  <Link href="/login" className="mt-4 inline-flex min-h-11 items-center justify-center rounded-full bg-brass px-5 text-sm font-medium text-white transition hover:bg-[#e6640d]">
+                    Log in to join the queue
+                  </Link>
                 </div>
               </article>
             ))}
@@ -208,15 +244,34 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="prices" className="px-[max(5vw,16px)] py-16 sm:py-24">
+      <section className="bg-white px-[max(5vw,16px)] py-12 sm:py-16">
+        <div className="mx-auto grid max-w-[1240px] gap-5 sm:grid-cols-2">
+          {EXTRA_OFFERS.map((item) => (
+            <article
+              key={item.title}
+              className={`overflow-hidden rounded-[24px] ${item.tone === 'deep' ? 'bg-[#00338a] text-white' : 'bg-[#d9e5fd] text-ink'}`}
+            >
+              <img src={item.src} alt={item.alt} loading="lazy" className="aspect-[16/10] w-full object-cover" />
+              <div className="px-6 pb-7 pt-5">
+                <h3 className="text-[21px] font-medium leading-[1.3]">{item.title}</h3>
+                <p className={`mt-2 text-sm font-light leading-[1.65] ${item.tone === 'deep' ? 'text-white/85' : 'text-slate'}`}>
+                  {item.text}
+                </p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section id="prices" className="bg-brass px-[max(5vw,16px)] py-16 text-white sm:py-24">
         <div className="mx-auto max-w-[1240px]">
-          <h2 className="text-[clamp(30px,4.2vw,46px)] font-medium leading-[1.08] tracking-[-0.02em] text-ink">
+          <h2 className="text-[clamp(30px,4.2vw,46px)] font-medium leading-[1.08] tracking-[-0.02em] text-white">
             Simple prices. Softer with every load.
           </h2>
-          <div className="mt-8 max-w-[760px] overflow-hidden rounded-[24px] border-[1.5px] border-lavender">
+          <div className="mt-8 max-w-[760px] overflow-hidden rounded-[24px] bg-white text-ink">
             <table className="w-full border-collapse">
               <thead>
-                <tr className="bg-brass text-sm font-medium text-white">
+                <tr className="border-b-2 border-ink text-sm font-semibold text-ink">
                   <th className="p-4 text-left sm:px-5" />
                   <th className="p-4 text-right sm:px-5">Self-service</th>
                   <th className="p-4 text-right sm:px-5">Drop-off</th>
@@ -238,18 +293,18 @@ export default function Home() {
                   <td className="p-4 text-right sm:px-5"><b className="block text-[22px] font-semibold text-ink">₦10,500</b><small className="whitespace-nowrap text-xs text-slate">₦3,500 each</small></td>
                   <td className="p-4 text-right text-slate sm:px-5">Not available</td>
                 </tr>
-                <tr className="border-t border-lavender bg-[#eef3fe]">
+                <tr className="border-t border-lavender bg-[#d9e5fd]">
                   <td colSpan={3} className="p-4 text-left text-sm font-light text-slate">
                     1 wash = 1 load, about 10 to 25 clothes depending on size. Every wash includes a dry, up to 10kg a load.
                   </td>
                 </tr>
               </tbody>
             </table>
-            <div className="flex flex-wrap items-center justify-between gap-4 bg-lavender px-5 py-4">
-              <p className="max-w-[46em] text-sm font-light text-slate">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-brass px-5 py-4 text-white">
+              <p className="max-w-[46em] text-sm font-light">
                 Need more? Take as many packages as you like and mix them. Four 3-wash packages is 12 washes for ₦42,000, and three 2-wash drop-offs is 6 washes for ₦31,500. Every wash includes a dry, up to 10kg a load.
               </p>
-              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-brass px-6 text-base font-medium text-white transition hover:bg-[#e6640d]">
+              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-[#004fce] px-6 text-base font-medium text-white transition hover:bg-[#00338a]">
                 Log in to join the queue
               </Link>
             </div>
@@ -303,6 +358,30 @@ export default function Home() {
                 </li>
               ))}
             </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="inside" className="bg-white px-[max(5vw,16px)] py-16 sm:py-20">
+        <div className="mx-auto max-w-[1240px]">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brass">Inside</p>
+          <h2 className="mt-2 text-[clamp(30px,4.2vw,46px)] font-medium leading-[1.08] tracking-[-0.02em] text-ink">
+            Washer and dryer numbers
+          </h2>
+          <div className="mt-8 rounded-[24px] bg-[#f1f5fe] p-5 sm:p-6">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {MACHINE_NUMBERS.map(({ kind, number, caption, Icon }) => (
+                <div key={caption} className="text-center">
+                  <div className="relative flex aspect-[3/4] flex-col items-center justify-center rounded-[18px] bg-[#004fce] p-4 text-white">
+                    <span className="absolute right-3 top-3 h-2.5 w-2.5 rounded-full bg-brass" />
+                    <Icon className="h-8 w-8 text-white/90" />
+                    <p className="mt-3 text-sm font-semibold uppercase tracking-[0.12em]">{kind}</p>
+                    <p className="mt-1 text-[clamp(52px,6vw,76px)] font-semibold leading-none">{number}</p>
+                  </div>
+                  <p className="mt-3 text-sm font-medium text-ink">{caption}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </section>
