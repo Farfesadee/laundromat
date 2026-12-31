@@ -326,6 +326,19 @@ def _monnify_access_token() -> str:
     return token
 
 
+def _monnify_transaction(reference: str) -> dict:
+    """Authoritative transaction lookup by our paymentReference (v2 query API)."""
+    token = _monnify_access_token()
+    with httpx.Client(timeout=PAYSTACK_TIMEOUT) as client:
+        res = client.get(
+            f"{settings.MONNIFY_BASE_URL}/api/v2/merchant/transactions/query",
+            params={"paymentReference": reference},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    data = res.json() if res.status_code < 400 else {}
+    return (data.get("responseBody") or {}) if isinstance(data, dict) else {}
+
+
 @router.post("/webhooks/monnify")
 async def monnify_webhook(
     request: Request,
@@ -372,16 +385,8 @@ async def monnify_webhook(
 
     # Live mode: confirm the transaction with Monnify before giving value.
     if not settings.monnify_sandbox:
-        token = _monnify_access_token()
-        with httpx.Client(timeout=PAYSTACK_TIMEOUT) as client:
-            res = client.get(
-                f"{settings.MONNIFY_BASE_URL}/api/v1/merchant/transactions/"
-                f"transaction-status-by-reference/{reference}",
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        body = res.json() if res.status_code < 400 else {}
-        tx = body.get("responseBody") or {}
-        if str(tx.get("paymentStatus") or "").upper() != "PAID":
+        tx = _monnify_transaction(reference)
+        if str(tx.get("paymentStatus") or "").upper() not in ("PAID", "OVERPAID"):
             db.commit()
             return {"ok": True, "ignored": True, "reason": "not_confirmed_by_monnify"}
         data = {**data, "amountPaid": tx.get("amountPaid", data.get("amountPaid"))}
@@ -441,7 +446,7 @@ def monnify_init(body: dict, db: Session = Depends(get_db), p: dict = Depends(ge
         "paymentDescription": f"SpinEase order {o.order_no}",
         "currencyCode": "NGN",
         "contractCode": settings.MONNIFY_CONTRACT_CODE,
-        "redirectUrl": settings.MONNIFY_CALLBACK_URL,
+        "redirectUrl": f"{settings.MONNIFY_CALLBACK_URL}?reference={reference}",
         "metadata": {"order_id": o.id, "order_no": o.order_no,
                      "washes": _washes_for(db, o)},
     }
@@ -480,19 +485,11 @@ def monnify_verify(
     if not o:
         raise HTTPException(404, "We could not find that order. It may have been removed.")
     try:
-        token = _monnify_access_token()
-        with httpx.Client(timeout=PAYSTACK_TIMEOUT) as client:
-            res = client.get(
-                f"{settings.MONNIFY_BASE_URL}/api/v1/merchant/transactions/"
-                f"transaction-status-by-reference/{reference}",
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        data = res.json()
+        tx = _monnify_transaction(reference)
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, "We could not reach the payment provider. Please try again.")
-    tx = data.get("responseBody") or {}
     status = str(tx.get("paymentStatus") or "").upper()
-    if status not in ("PAID", "SUCCESS", "SUCCESSFUL"):
+    if status not in ("PAID", "OVERPAID", "SUCCESS", "SUCCESSFUL"):
         return {"ok": False, "payment_status": status or "pending",
                 "order_id": o.id, "order_no": o.order_no}
     try:
@@ -516,6 +513,16 @@ def payment_verify(
     db: Session = Depends(get_db),
 ):
     """Verify a callback reference for whichever provider started the payment."""
+    if reference == "latest":
+        pay = (
+            db.query(Payment)
+            .filter(Payment.method == "monnify", Payment.status == "pending")
+            .order_by(Payment.created_at.desc())
+            .first()
+        )
+        if not pay:
+            raise HTTPException(404, "We could not find a pending payment to check.")
+        reference = pay.paystack_reference
     pay = db.query(Payment).filter(Payment.paystack_reference == reference).first()
     if not pay:
         raise HTTPException(404, "We could not find that payment.")

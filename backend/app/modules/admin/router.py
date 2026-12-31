@@ -699,11 +699,16 @@ def create_service(body: dict, db: Session = Depends(get_db), p: dict = Admin):
         raise HTTPException(400, "Enter a valid price.")
     if price < 0:
         raise HTTPException(400, "The price cannot be negative.")
+    try:
+        washes = max(1, int(body.get("washes", 1)))
+    except (TypeError, ValueError):
+        washes = 1
     s = Service(
         store_id=settings.STORE_ID,
         kind=(body.get("kind") or "retail").strip()[:40],
         name=name[:80],
         unit_price=price,
+        washes=washes,
         is_active=bool(body.get("is_active", True)),
     )
     db.add(s)
@@ -735,6 +740,11 @@ def update_service(sid: str, body: dict, db: Session = Depends(get_db), p: dict 
             raise HTTPException(400, "The price cannot be negative.")
     if "is_active" in body:
         s.is_active = bool(body["is_active"])
+    if "washes" in body:
+        try:
+            s.washes = max(1, int(body["washes"]))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Enter a valid number of washes.")
     if int(before["unit_price"]) != int(s.unit_price):
         db.add(PriceChange(store_id=settings.STORE_ID, entity_type="service", entity_id=s.id,
                            old_kobo=int(before["unit_price"]), new_kobo=int(s.unit_price),

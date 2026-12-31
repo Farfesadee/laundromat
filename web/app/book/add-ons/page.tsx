@@ -11,7 +11,8 @@ export const dynamic = 'force-dynamic';
 
 function Inner() {
   const sp = useSearchParams();
-  const washes = Number(sp.get('washes') || 2);
+  const washes = Number(sp.get('washes') || 0);
+  const hasBasket = washes > 0 || Boolean(packages);
   const packages = sp.get('packages') || '';
   const serviceType = sp.get('type') || 'self_service';
   const [items, setItems] = useState<any[]>([]);
@@ -33,7 +34,11 @@ function Inner() {
   return (
     <div className="max-w-md mx-auto">
       <BackLink href="/book" label="Back to services" />
-      <PageHeader kicker="Extras" title="Laundry essentials" sub={`${washes} wash${washes > 1 ? 'es' : ''} in your basket.`} />
+      <PageHeader
+        kicker="Extras"
+        title="Laundry essentials"
+        sub={hasBasket ? `${washes} wash${washes === 1 ? '' : 'es'} in your basket.` : 'Detergent, softener and essentials for your wash.'}
+      />
       <Steps steps={['Washes', 'Extras', 'Pay', 'Track']} current={1} />
       {loading ? <><Skeleton /><Skeleton className="mt-2" /></> :
         error ? <ErrorBox message={error} retry={() => window.location.reload()} /> :

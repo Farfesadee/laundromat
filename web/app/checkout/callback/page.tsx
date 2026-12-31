@@ -9,17 +9,12 @@ export const dynamic = 'force-dynamic';
 
 function Inner() {
   const sp = useSearchParams();
-  const reference = sp.get('reference') || sp.get('trxref') || '';
+  const reference = sp.get('reference') || sp.get('trxref') || sp.get('paymentReference') || sp.get('transactionReference') || 'latest';
   const [state, setState] = useState<'checking' | 'paid' | 'pending' | 'error'>('checking');
   const [message, setMessage] = useState('');
   const [retail, setRetail] = useState(false);
 
   useEffect(() => {
-    if (!reference) {
-      setState('error');
-      setMessage('No payment reference was returned. If you were charged, contact us with your receipt.');
-      return;
-    }
     let cancelled = false;
     (async () => {
       try {
@@ -62,7 +57,7 @@ function Inner() {
           {state === 'checking' ? 'Confirming your payment' : state === 'paid' ? 'Payment confirmed' : state === 'pending' ? 'Payment pending' : 'Could not confirm'}
         </p>
         <p className="text-sm mt-1">{message}</p>
-        {reference && <p className="text-[11px] text-slate-400 mt-2">Reference {reference}</p>}
+        {reference && reference !== 'latest' && <p className="text-[11px] text-slate-400 mt-2">Reference {reference}</p>}
         <div className="flex gap-2 mt-4">
           <Link className="btn flex-1" href="/orders">
             {retail ? 'View my orders' : 'Track my washes'}
