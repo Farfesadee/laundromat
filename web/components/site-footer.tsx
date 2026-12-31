@@ -5,7 +5,7 @@ export function SiteFooter() {
     <footer className="border-t border-lavender bg-white px-[max(5vw,16px)] py-10">
       <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-5">
         <img src="/images/spinease-mark.png" alt="SpinEase" className="h-20 w-auto" />
-        <p className="text-lg font-normal text-ink">Go gently. Come back soon.</p>
+        <p className="text-lg font-normal text-ink">Wash. Dry. Unwind.</p>
         <p className="text-sm font-light text-slate">
           <Link href="/terms" className="hover:text-accent">Terms</Link>
           {' · '}

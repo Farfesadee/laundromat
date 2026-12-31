@@ -91,6 +91,13 @@ function formatHour(value: string) {
   return minutes === '00' ? `${display}${suffix}` : `${display}:${minutes}${suffix}`;
 }
 
+function lastWashHour(value: string) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value || '');
+  if (!match) return '-';
+  const hour = (Number(match[1]) - 1 + 24) % 24;
+  return formatHour(`${String(hour).padStart(2, '0')}:${match[2]}`);
+}
+
 export default function Home() {
   const strip = useRef<HTMLDivElement>(null);
   const [wait, setWait] = useState('about 35 min');
@@ -125,18 +132,18 @@ export default function Home() {
 
   return (
     <div>
-      <section className="bg-gradient-to-b from-white to-[#eef3fe] px-[max(5vw,16px)] pb-16 pt-8 sm:pb-24 sm:pt-12">
+      <section className="bg-[#004fce] px-[max(5vw,16px)] pb-16 pt-8 text-white sm:pb-24 sm:pt-12">
         <div className="mx-auto grid max-w-[1240px] items-center gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-16">
           <div className="order-1 lg:col-start-1 lg:row-start-1">
-            <h1 className="font-semibold leading-[1.02] tracking-[-0.02em] text-ink text-[clamp(44px,6.6vw,84px)]">
+            <h1 className="font-semibold leading-[1.02] tracking-[-0.02em] text-white text-[clamp(44px,6.6vw,84px)]">
               <span className="block">Wash.</span>
               <span className="block">Dry.</span>
               <span className="block">Unwind.</span>
             </h1>
-            <p className="mt-6 max-w-[22em] text-[clamp(18px,1.6vw,21px)] font-light leading-[1.65] text-ink">
-              Self-service laundry and a little café in Shomolu.
+            <p className="mt-6 max-w-[22em] text-[clamp(18px,1.6vw,21px)] font-light leading-[1.65] text-white">
+              Fresh laundry. Good coffee. Shomolu.
             </p>
-            <p className="mt-2 flex items-center gap-2.5 text-sm font-light text-slate">
+            <p className="mt-3 flex items-center gap-2.5 text-sm font-light text-white/90">
               <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-brass" />
               Your clothes spin. You breathe.
             </p>
@@ -155,41 +162,41 @@ export default function Home() {
           </div>
 
           <div className="order-3 mt-2 flex flex-wrap gap-3 lg:col-start-1 lg:row-start-2 lg:mt-0 lg:order-none">
-            <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
+            <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-brass px-6 text-base font-medium text-white transition hover:bg-[#e6640d]">
               Log in to join the queue
             </Link>
-            <Link href="#prices" className="inline-flex min-h-12 items-center justify-center rounded-full border-[1.5px] border-ink px-6 text-base font-medium text-ink transition hover:bg-ink hover:text-white">
+            <Link href="#prices" className="inline-flex min-h-12 items-center justify-center rounded-full border-[1.5px] border-white px-6 text-base font-medium text-white transition hover:bg-white hover:text-[#004fce]">
               See prices
             </Link>
           </div>
         </div>
       </section>
 
-      <div ref={strip} className="flex snap-x gap-3.5 overflow-x-auto bg-[#eef3fe] px-[max(5vw,16px)] pb-2 pt-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Photos of SpinEase">
+      <div ref={strip} className="flex snap-x gap-3.5 overflow-x-auto bg-[#00338a] px-[max(5vw,16px)] pb-2 pt-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Photos of SpinEase">
         {PHOTOS.map((photo) => (
           <figure key={photo.src} className="snap-start" style={{ flex: '0 0 clamp(200px,22vw,290px)' }}>
             <img src={photo.src} alt={photo.alt} loading="lazy" className="aspect-square w-full rounded-[20px] object-cover" />
-            <figcaption className="px-1 pt-2.5 text-sm font-light text-slate">{photo.caption}</figcaption>
+            <figcaption className="px-1 pt-2.5 text-sm font-light text-white">{photo.caption}</figcaption>
           </figure>
         ))}
       </div>
-      <div className="flex justify-end gap-2.5 bg-[#eef3fe] px-[max(5vw,16px)] pb-12 pt-2">
-        <button type="button" onClick={() => step(-1)} aria-label="Previous photos" className="grid h-11 w-11 place-items-center rounded-full border-[1.5px] border-ink bg-white text-ink">
+      <div className="flex justify-end gap-2.5 bg-[#00338a] px-[max(5vw,16px)] pb-12 pt-2">
+        <button type="button" onClick={() => step(-1)} aria-label="Previous photos" className="grid h-11 w-11 place-items-center rounded-full border-[1.5px] border-white bg-white text-[#00338a]">
           <ChevronLeftIcon className="h-5 w-5" />
         </button>
-        <button type="button" onClick={() => step(1)} aria-label="Next photos" className="grid h-11 w-11 place-items-center rounded-full border-[1.5px] border-ink bg-white text-ink">
+        <button type="button" onClick={() => step(1)} aria-label="Next photos" className="grid h-11 w-11 place-items-center rounded-full border-[1.5px] border-white bg-white text-[#00338a]">
           <ChevronRightIcon className="h-5 w-5" />
         </button>
       </div>
 
-      <section id="offer" className="px-[max(5vw,16px)] py-16 sm:py-24">
+      <section id="offer" className="bg-[#d9e5fd] px-[max(5vw,16px)] py-16 sm:py-24">
         <div className="mx-auto max-w-[1240px]">
           <h2 className="text-[clamp(30px,4.2vw,46px)] font-medium leading-[1.08] tracking-[-0.02em] text-ink">
             Do it yourself, or leave it with us.
           </h2>
           <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {OFFERS.map((item) => (
-              <article key={item.title} className="overflow-hidden rounded-[24px] bg-[#eef3fe]">
+              <article key={item.title} className="overflow-hidden rounded-[24px] bg-white">
                 <img src={item.src} alt={item.alt} loading="lazy" className="aspect-[4/3] w-full object-cover" />
                 <div className="px-5 pb-6 pt-4">
                   <h3 className="text-[19px] font-medium leading-[1.3] text-ink">{item.title}</h3>
@@ -209,7 +216,7 @@ export default function Home() {
           <div className="mt-8 max-w-[760px] overflow-hidden rounded-[24px] border-[1.5px] border-lavender">
             <table className="w-full border-collapse">
               <thead>
-                <tr className="bg-[#eef3fe] text-sm font-medium text-accent">
+                <tr className="bg-brass text-sm font-medium text-white">
                   <th className="p-4 text-left sm:px-5" />
                   <th className="p-4 text-right sm:px-5">Self-service</th>
                   <th className="p-4 text-right sm:px-5">Drop-off</th>
@@ -242,7 +249,7 @@ export default function Home() {
               <p className="max-w-[46em] text-sm font-light text-slate">
                 Need more? Take as many packages as you like and mix them. Four 3-wash packages is 12 washes for ₦42,000, and three 2-wash drop-offs is 6 washes for ₦31,500. Every wash includes a dry, up to 10kg a load.
               </p>
-              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
+              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-brass px-6 text-base font-medium text-white transition hover:bg-[#e6640d]">
                 Log in to join the queue
               </Link>
             </div>
@@ -250,44 +257,47 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="how" className="bg-ink px-[max(5vw,16px)] py-16 text-white sm:py-24">
+      <section id="how" className="bg-[#004fce] px-[max(5vw,16px)] py-16 text-white sm:py-24">
         <div className="mx-auto max-w-[1240px]">
           <h2 className="text-[clamp(30px,4.2vw,46px)] font-medium leading-[1.08] tracking-[-0.02em]">
             How it works
           </h2>
           <ol className="mt-11 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map((item) => (
-              <li key={item.title} className="rounded-[22px] border border-lavender/20 bg-white/[0.06] p-5">
-                <svg viewBox="0 0 64 64" fill="none" stroke="#D9E5FD" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true" className="mb-4 h-16 w-16">
+              <li key={item.title} className="rounded-[22px] bg-white p-5">
+                <svg viewBox="0 0 64 64" fill="none" stroke="#041536" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true" className="mb-4 h-16 w-16">
                   {item.icon}
                 </svg>
-                <h3 className="mb-1.5 text-[19px] font-medium leading-[1.3] text-white">{item.title}</h3>
-                <p className="text-sm font-light leading-[1.65] text-[#c6d3ef]">{item.text}</p>
+                <h3 className="mb-1.5 text-[19px] font-medium leading-[1.3] text-ink">{item.title}</h3>
+                <p className="text-sm font-light leading-[1.65] text-slate">{item.text}</p>
               </li>
             ))}
           </ol>
 
           <div className="mt-5 grid gap-4 lg:grid-cols-[1fr_1.3fr]">
-            <div className="rounded-[22px] bg-accent p-6">
+            <div className="rounded-[22px] bg-brass p-6">
               <h3 className="mb-3 text-[19px] font-medium">Hours</h3>
               <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-5 gap-y-1.5 text-sm">
                 <dt />
-                <dd className="text-right text-xs font-normal text-[#c6d3ef]">Mon to Sat</dd>
-                <dd className="text-right text-xs font-normal text-[#c6d3ef]">Sunday</dd>
-                <dt className="font-light text-[#c6d3ef]">Queue opens</dt>
+                <dd className="text-right text-xs font-normal text-white/85">Mon to Sat</dd>
+                <dd className="text-right text-xs font-normal text-white/85">Sunday</dd>
+                <dt className="font-light text-white/90">Book online from</dt>
                 <dd className="text-right font-medium">{formatHour(weekHours.queue_opens_at)}</dd>
                 <dd className="text-right font-medium">{formatHour(sundayHours.queue_opens_at)}</dd>
-                <dt className="font-light text-[#c6d3ef]">Washes start</dt>
+                <dt className="font-light text-white/90">Doors open, washes start</dt>
                 <dd className="text-right font-medium">{formatHour(weekHours.washes_start_at)}</dd>
                 <dd className="text-right font-medium">{formatHour(sundayHours.washes_start_at)}</dd>
-                <dt className="font-light text-[#c6d3ef]">We close</dt>
+                <dt className="font-light text-white/90">Last wash starts</dt>
+                <dd className="text-right font-medium">{lastWashHour(weekHours.closes_at)}</dd>
+                <dd className="text-right font-medium">{lastWashHour(sundayHours.closes_at)}</dd>
+                <dt className="font-light text-white/90">We close</dt>
                 <dd className="text-right font-medium">{formatHour(weekHours.closes_at)}</dd>
                 <dd className="text-right font-medium">{formatHour(sundayHours.closes_at)}</dd>
               </dl>
             </div>
             <ul className="grid gap-3" aria-label="House rules">
               {RULES.map((rule) => (
-                <li key={rule} className="flex items-start gap-3.5 rounded-[18px] bg-white/[0.06] p-4 text-[#e3eafa]">
+                <li key={rule} className="flex items-start gap-3.5 rounded-[18px] bg-[#00338a] p-4 text-white">
                   <span className="mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-brass" />
                   <span className="text-sm font-light leading-[1.65]">{rule}</span>
                 </li>
@@ -297,7 +307,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="join" className="bg-ink px-[max(5vw,16px)] py-16 text-white sm:py-24">
+      <section id="join" className="bg-[#00338a] px-[max(5vw,16px)] py-16 text-white sm:py-24">
         <div className="mx-auto grid max-w-[1240px] items-center gap-12 lg:grid-cols-[1.1fr_1fr]">
           <div>
             <h2 className="text-[clamp(30px,4.2vw,46px)] font-medium leading-[1.08] tracking-[-0.02em]">
@@ -307,7 +317,7 @@ export default function Home() {
               Tell a friend who still does Saturdays with a bucket.
             </p>
             <div className="mt-7">
-              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">
+              <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full bg-brass px-6 text-base font-medium text-white transition hover:bg-[#e6640d]">
                 Log in to join the queue
               </Link>
             </div>
@@ -317,7 +327,7 @@ export default function Home() {
                 Join the queue, book a drop-off, add a coffee, and see every wash and what you&apos;ve spent.
               </p>
               <div className="mt-4 flex flex-wrap gap-3">
-                <Link href="/register" className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-medium text-white transition hover:bg-[#01408a]">Sign up</Link>
+                <Link href="/register" className="inline-flex min-h-12 items-center justify-center rounded-full bg-brass px-6 text-base font-medium text-white transition hover:bg-[#e6640d]">Sign up</Link>
                 <Link href="/login" className="inline-flex min-h-12 items-center justify-center rounded-full border border-white px-6 text-base font-medium text-white transition hover:bg-white hover:text-ink">Log in</Link>
               </div>
             </div>
@@ -378,7 +388,7 @@ export default function Home() {
               </dd>
             </dl>
             <div className="mt-5 flex flex-wrap gap-2.5">
-              <a href="https://www.google.com/maps/search/?api=1&query=7+Bajulaye+Street,+Shomolu,+Lagos" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full bg-accent px-5 text-sm font-medium text-white">Open in Google Maps</a>
+              <a href="https://www.google.com/maps/search/?api=1&query=7+Bajulaye+Street,+Shomolu,+Lagos" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full bg-brass px-5 text-sm font-medium text-white">Open in Google Maps</a>
               <a href="https://www.google.com/maps/dir/?api=1&destination=7+Bajulaye+Street,+Shomolu,+Lagos" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full border border-ink px-5 text-sm font-medium text-ink">Get directions</a>
             </div>
           </div>

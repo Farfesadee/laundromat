@@ -9,8 +9,8 @@ module.exports = {
         line: '#d9e5fd',
         muted: '#3a4a68',
         accent: {
-          DEFAULT: '#0252ad',
-          dark: '#041536',
+          DEFAULT: '#004fce',
+          dark: '#00338a',
           soft: '#eef4ff',
         },
         brass: '#ff7111',
@@ -19,8 +19,9 @@ module.exports = {
         slate: '#3a4a68',
         brand: {
           navy: '#041536',
-          deep: '#0252ad',
-          accent: '#0252ad',
+          deep: '#00338a',
+          main: '#004fce',
+          accent: '#004fce',
           mint: '#d9e5fd',
           orange: '#ff7111',
           aqua: '#08a4f8',
