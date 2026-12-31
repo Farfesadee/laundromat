@@ -12,8 +12,8 @@ export const dynamic = 'force-dynamic';
 function Inner() {
   const sp = useSearchParams();
   const washes = Number(sp.get('washes') || 0);
-  const hasBasket = washes > 0 || Boolean(packages);
   const packages = sp.get('packages') || '';
+  const hasBasket = washes > 0 || Boolean(packages);
   const serviceType = sp.get('type') || 'self_service';
   const [items, setItems] = useState<any[]>([]);
   const [cart, setCart] = useState<Record<string, number>>({});
