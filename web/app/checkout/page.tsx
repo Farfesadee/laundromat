@@ -119,6 +119,8 @@ function Inner() {
     () => washTotal + addonLines.reduce((sum, item) => sum + item.line_total, 0),
     [washTotal, addonLines],
   );
+  const fee = Math.round(total * 0.025);
+  const grandTotal = total + fee;
 
   async function pay() {
     setBusy(true); setError('');
@@ -168,11 +170,13 @@ function Inner() {
               <p className="text-xs">Running now: {promos[0].percent} percent off. The final amount is confirmed when the order is placed.</p>
             </div>
           )}
-          <p className="font-extrabold mt-1">Estimated total {kobo(total)}</p>
+          <p className="font-extrabold mt-1">Estimated total {kobo(grandTotal)}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">Includes 2.5% transaction charge ({kobo(fee)})</p>
           {done && (
             <div className="mt-2 rounded-xl bg-accent-soft p-3 text-accent">
               {done.promo_kobo > 0 && <p>Promo: {kobo(done.promo_kobo)} off</p>}
               {done.loyalty_kobo > 0 && <p>Free washes: {kobo(done.loyalty_kobo)} off</p>}
+              <p>Transaction charge (2.5%): {kobo(done.fee_kobo)}</p>
               <p className="font-semibold">Order total {kobo(done.total)}</p>
             </div>
           )}
@@ -222,7 +226,7 @@ function Inner() {
             <a className="mt-2 flex items-center justify-center gap-1 text-center font-semibold text-accent" href="/orders">Track my washes <ArrowRightIcon className="w-4 h-4" /></a>
           </div>
         ) : (
-          <button className="btn w-full" disabled={busy || !payOnlineNow || !phone || !isValidPhoneNumber(phone) || !name || !email} onClick={pay}>{busy ? 'Creating order…' : `Pay ${kobo(total)}`}</button>
+          <button className="btn w-full" disabled={busy || !payOnlineNow || !phone || !isValidPhoneNumber(phone) || !name || !email} onClick={pay}>{busy ? 'Creating order…' : `Pay ${kobo(grandTotal)}`}</button>
         )}
         {payOnlineNow && <p className="text-[11px] text-slate-400 text-center">Secure online payment · verified by server webhook</p>}
       </div>

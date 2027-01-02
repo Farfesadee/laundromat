@@ -64,21 +64,49 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <p className="text-sm leading-6 text-muted">{children}</p>;
 }
 
+const SALES_TYPES = [
+  { key: 'wash_kobo', label: 'Self-service', color: '#004fce' },
+  { key: 'dropoff_kobo', label: 'Drop-off', color: '#ff7111' },
+  { key: 'coffee_kobo', label: 'Coffee', color: '#149e6b' },
+  { key: 'other_kobo', label: 'Other items', color: '#8b5cf6' },
+];
+
 function Bars({ rows, label }: { rows: any[]; label: (row: any) => string }) {
   const max = Math.max(1, ...rows.map((r) => Number(r.total_kobo || 0)));
   if (!rows.length) return <Empty>No sales in this period.</Empty>;
   return (
-    <div className="flex h-56 items-end gap-1.5 overflow-x-auto pb-2">
-      {rows.map((row, i) => (
-        <div key={`${label(row)}-${i}`} className="flex min-w-[34px] flex-1 flex-col items-center justify-end gap-2">
-          <div
-            className="w-full rounded-t-lg bg-accent"
-            style={{ height: `${Math.max(3, (Number(row.total_kobo || 0) / max) * 180)}px` }}
-            title={`${label(row)}: ${kobo(row.total_kobo)}`}
-          />
-          <span className="text-[10px] text-muted">{label(row)}</span>
-        </div>
-      ))}
+    <div>
+      <div className="mb-3 flex flex-wrap gap-3 text-[11px] text-muted">
+        {SALES_TYPES.map((t) => (
+          <span key={t.key} className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: t.color }} />
+            {t.label}
+          </span>
+        ))}
+      </div>
+      <div className="flex h-56 items-end gap-1.5 overflow-x-auto pb-2">
+        {rows.map((row, i) => {
+          const total = Number(row.total_kobo || 0);
+          const height = Math.max(3, (total / max) * 180);
+          return (
+            <div key={`${label(row)}-${i}`} className="flex min-w-[34px] flex-1 flex-col items-center justify-end gap-2">
+              <div
+                className="flex w-full flex-col-reverse overflow-hidden rounded-t-lg"
+                style={{ height: `${height}px` }}
+                title={`${label(row)}: ${kobo(total)}`}
+              >
+                {SALES_TYPES.map((t) => {
+                  const v = Number(row[t.key] || 0);
+                  return v > 0 ? (
+                    <div key={t.key} style={{ background: t.color, height: `${(v / Math.max(1, total)) * height}px` }} />
+                  ) : null;
+                })}
+              </div>
+              <span className="text-[10px] text-muted">{label(row)}</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -103,6 +131,10 @@ export default function OwnerPage() {
   const [error, setError] = useState('');
 
   const [sales, setSales] = useState<any>(null);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [washTarget, setWashTarget] = useState('20');
+  const [savingTarget, setSavingTarget] = useState(false);
   const [expenses, setExpenses] = useState<any>(null);
   const [expenseMonth, setExpenseMonth] = useState(new Date().getMonth() + 1);
   const [expenseYear, setExpenseYear] = useState(new Date().getFullYear());
@@ -133,7 +165,10 @@ export default function OwnerPage() {
     setError('');
     try {
       if (target === 'sales') {
-        setSales(await api.get('/owner/sales', token));
+        const params = new URLSearchParams();
+        if (fromDate) params.set('from', fromDate);
+        if (toDate) params.set('to', toDate);
+        setSales(await api.get(`/owner/sales${params.toString() ? `?${params}` : ''}`, token));
       } else if (target === 'expenses') {
         setExpenses(await api.get(`/owner/expenses?month=${expenseMonth}&year=${expenseYear}`, token));
       } else if (target === 'stock') {
@@ -172,11 +207,32 @@ export default function OwnerPage() {
     } finally {
       setLoading(false);
     }
-  }, [expenseMonth, expenseYear]);
+  }, [expenseMonth, expenseYear, fromDate, toDate]);
 
   useEffect(() => {
     if (allowed) void load(tab);
   }, [allowed, tab, load]);
+
+  useEffect(() => {
+    if (sales?.wash_target != null) setWashTarget(String(sales.wash_target));
+  }, [sales?.wash_target]);
+
+  async function saveTarget() {
+    const n = Number(washTarget);
+    if (!Number.isFinite(n) || n < 1) {
+      setError('Enter a valid daily wash target.');
+      return;
+    }
+    setSavingTarget(true);
+    setError('');
+    try {
+      await api.put('/owner/wash-target', { target: Math.round(n) }, tokens.get());
+      await load('sales');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save the wash target.');
+    }
+    setSavingTarget(false);
+  }
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -226,61 +282,236 @@ export default function OwnerPage() {
       {error && <div className="mt-4"><ErrorBox message={error} /></div>}
       {loading && <div className="mt-4"><Skeleton className="h-64" /></div>}
 
-      {!loading && tab === 'sales' && (
-        <div className="mt-5 space-y-5">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Today so far" value={kobo(sales?.today_kobo)} dark />
-            <Stat label="Month so far" value={kobo(sales?.month_kobo)} />
-            <Stat label="Year so far" value={kobo(sales?.year_kobo)} />
-            <Stat label="Profit this month" value={kobo(sales?.month_profit_kobo)} foot={`After ${kobo(sales?.month_expenses_kobo)} expenses`} />
-          </div>
+      {!loading && tab === 'sales' && (() => {
+        const hasRange = Boolean(sales?.has_range);
+        const period = sales?.period || {};
+        const types = sales?.today_type || {};
+        const groups = sales?.washes_right_now || {};
+        const targetRows = hasRange
+          ? [{ label: 'Washes in this period', ...(sales?.targets?.period || {}) }]
+          : [
+              { label: 'Today', ...(sales?.targets?.today || {}) },
+              { label: 'This month', ...(sales?.targets?.month || {}) },
+              { label: 'This year', ...(sales?.targets?.year || {}) },
+            ];
+        const typeCols = hasRange
+          ? [{ label: 'Sales', data: period.by_type || {} }]
+          : [
+              { label: 'Today', data: sales?.today_type || {} },
+              { label: 'This month', data: sales?.month_type || {} },
+              { label: 'This year', data: sales?.year_type || {} },
+            ];
+        const washGroups: { key: string; title: string; hint: string }[] = [
+          { key: 'possible_washes', title: 'Possible washes', hint: 'Booked from home, not started yet. Paid or not paid.' },
+          { key: 'unpaid_walkins', title: 'Unpaid walk-ins', hint: 'Started in the store, not paid yet.' },
+          { key: 'paid_ongoing', title: 'Paid ongoing washes', hint: 'Started by staff and paid.' },
+        ];
+        return (
+          <div className="mt-5 space-y-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">From</span>
+              <input
+                type="date"
+                className="input !w-40 !py-2 !text-xs"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                aria-label="From date"
+              />
+              <span className="text-xs text-muted">To</span>
+              <input
+                type="date"
+                className="input !w-40 !py-2 !text-xs"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                aria-label="To date"
+              />
+              {hasRange && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setFromDate(''); setToDate(''); }}>
+                  Back to today
+                </button>
+              )}
+            </div>
 
-          <Card title="Daily sales" hint="Current month, split by washes, drop-offs and cafe sales.">
-            <Bars rows={sales?.daily || []} label={(r) => String(r.date).slice(-2)} />
-          </Card>
+            {hasRange ? (
+              <div className="rounded-2xl bg-accent p-5 text-white">
+                <p className="text-xs font-semibold text-white/80">
+                  {sales?.from} to {sales?.to}
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Stat label="Sales" value={kobo(period.sales_kobo)} />
+                  <Stat label="Expenses" value={kobo(period.expenses_kobo)} />
+                  <Stat label="Profit" value={kobo(period.profit_kobo)} />
+                  <Stat
+                    label="Washes"
+                    value={String(period.washes?.done ?? 0)}
+                    foot={`Target ${period.washes?.target ?? 0} · SS ${period.washes?.ss ?? 0}, DO ${period.washes?.do ?? 0}`}
+                  />
+                </div>
+                <div className="mt-3 text-[11px] text-white/80">
+                  Choose the same date in both boxes to see that day only, with its shifts and daily close.
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <Stat label="Today so far" value={kobo(sales?.today_kobo)} dark foot={`${kobo(types.total || 0)} in sales`} />
+                <Stat label="Month so far" value={kobo(sales?.month_kobo)} />
+                <Stat label="Year so far" value={kobo(sales?.year_kobo)} />
+                <Stat label="Profit this month" value={kobo(sales?.month_profit_kobo)} foot={`After ${kobo(sales?.month_expenses_kobo)} expenses`} />
+              </div>
+            )}
 
-          <Card title="Monthly sales" hint="Current year, month by month.">
-            <Bars rows={sales?.monthly || []} label={(r) => MONTHS[Number(r.month) - 1] || String(r.month)} />
-          </Card>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card title="Washes against target" hint="Self-service (SS) and drop-off (DO) together.">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs text-muted" htmlFor="wash-target">My daily wash target</label>
+                  <input
+                    id="wash-target"
+                    type="number"
+                    min="1"
+                    className="input !w-24 !py-2 !text-sm"
+                    value={washTarget}
+                    onChange={(e) => setWashTarget(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-sm" disabled={savingTarget} onClick={saveTarget}>
+                    {savingTarget ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+                <p className="mt-2 text-[11px] text-muted">A new target counts from today. Past days keep their old target.</p>
+                <div className="mt-3 space-y-2">
+                  {targetRows.map((r: any) => (
+                    <div key={r.label} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-paper/70 px-3 py-2 text-sm">
+                      <span className="font-semibold text-ink">{r.label}</span>
+                      <span className="text-muted">{r.done ?? 0} of {r.target ?? 0}</span>
+                    </div>
+                  ))}
+                  {!hasRange && <p className="text-xs text-muted">SS {sales?.targets?.today?.ss ?? 0} · DO {sales?.targets?.today?.do ?? 0} today</p>}
+                </div>
+              </Card>
 
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card title="Shifts" hint="Each host checks their own money before signing out.">
-              {(sales?.shifts || []).length ? sales.shifts.map((s: any) => (
-                <Row
-                  key={s.id}
-                  title={`${s.host || 'Host'} ${s.kind || ''}`}
-                  sub={`${dateLabel(s.started_at)} to ${dateLabel(s.ended_at)}. ${s.note || ''}`}
-                  right={`${kobo(s.amount_kobo)}${s.mismatch_kobo ? `, ${kobo(s.mismatch_kobo)} difference` : ''}`}
+              <Card title="Sales by type" hint="What each part of the business brought in.">
+                <div className="space-y-2">
+                  {typeCols.map((col) => (
+                    <div key={col.label} className="rounded-xl border border-line p-3">
+                      <p className="text-xs font-semibold text-muted">{col.label}</p>
+                      {SALES_TYPES.map((t) => (
+                        <div key={t.key} className="mt-1.5 flex items-center justify-between text-sm">
+                          <span className="inline-flex items-center gap-2 text-ink">
+                            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: t.color }} />
+                            {t.label}
+                          </span>
+                          <span className="font-semibold tabular-nums text-ink">{kobo(col.data[t.key] ?? 0)}</span>
+                        </div>
+                      ))}
+                      <div className="mt-2 flex items-center justify-between border-t border-line pt-2 text-sm font-semibold text-ink">
+                        <span>Total</span>
+                        <span className="tabular-nums">{kobo(col.data.total ?? 0)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+
+            <Card title="Washes right now" hint="SS is self-service, DO is drop-off. The same numbers appear on Overview and Live floor.">
+              <div className="grid gap-4 md:grid-cols-3">
+                {washGroups.map((g) => {
+                  const bucket = groups[g.key] || { ss: 0, do: 0, total: 0, rows: [] };
+                  return (
+                    <div key={g.key} className="rounded-xl border border-line p-4">
+                      <p className="text-sm font-semibold text-ink">{g.title}</p>
+                      <p className="mt-1 text-xs leading-5 text-muted">{g.hint}</p>
+                      <div className="mt-3 flex items-center gap-2">
+                        <span className="rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-white">SS {bucket.ss}</span>
+                        <span className="rounded-lg bg-brass px-2.5 py-1 text-xs font-semibold text-white">DO {bucket.do}</span>
+                        <span className="ml-auto text-sm font-semibold text-ink">{bucket.total}</span>
+                      </div>
+                      <div className="mt-3 space-y-1.5">
+                        {(bucket.rows || []).slice(0, 5).map((row: any) => (
+                          <div key={row.id} className="flex items-center justify-between gap-2 text-xs text-muted">
+                            <span className="truncate">{row.customer} · {row.unit_no}</span>
+                            <span className="font-semibold text-ink">{row.tag}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+
+            {hasRange ? (
+              <Card
+                title={(sales?.chart_daily || []).length ? 'Daily sales' : 'Monthly sales'}
+                hint={sales?.single_day ? 'That day only.' : (sales?.chart_daily || []).length ? 'One day per bar for the chosen period.' : 'One month per bar for the chosen period.'}
+              >
+                <Bars
+                  rows={sales?.chart_daily?.length ? sales.chart_daily : (sales?.chart_monthly || [])}
+                  label={(r) => r.date ? String(r.date).slice(-2) : (MONTHS[Number(r.month) - 1] || String(r.month))}
                 />
-              )) : <Empty>No shifts recorded yet.</Empty>}
-            </Card>
+              </Card>
+            ) : (
+              <>
+                <Card title="Daily sales" hint="Current month, split into self-service, drop-off, coffee and other items. Tap a bar to open that day.">
+                  <Bars rows={sales?.daily || []} label={(r) => String(r.date).slice(-2)} />
+                </Card>
+                <Card title="Monthly sales" hint="Current year, month by month. Tap a bar to open that month.">
+                  <Bars rows={sales?.monthly || []} label={(r) => MONTHS[Number(r.month) - 1] || String(r.month)} />
+                </Card>
+              </>
+            )}
 
-            <Card title="Daily close" hint="The closing host checks the whole day bank by bank.">
-              {(sales?.daily_closes || []).length ? sales.daily_closes.slice(0, 10).map((d: any) => (
-                <Row key={d.id} title={dateLabel(d.started_at)} sub={`Closed by ${d.host || 'host'}. ${d.note || ''}`} right={kobo(d.amount_kobo)} />
-              )) : <Empty>No daily closes yet.</Empty>}
-            </Card>
-          </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card title="Closing check" hint="Each host checks their own money before signing out.">
+                <Row title="Accounts checked at sign out" right={kobo(sales?.closing_check_kobo)} />
+                <Row title="Not closed yet" right={sales?.closing_check_kobo ? 'Closed' : 'No close recorded'} />
+              </Card>
+              <Card title="Opening hours" hint="Start time and last wash for each day.">
+                {(hours || []).slice(0, 7).map((d: any) => (
+                  <Row key={d.weekday} title={d.day} sub={`Queue opens ${d.queue_opens_at}, closes ${d.closes_at}`} right={d.washes_start_at} />
+                ))}
+              </Card>
+            </div>
 
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card title="Unpaid walk-ins">
-              {(sales?.unpaid || []).length ? sales.unpaid.map((o: any) => (
-                <Row key={o.id} title={`${o.customer || 'Customer'}, ${o.washes || 0} washes`} sub={dateLabel(o.created_at)} right={kobo(o.amount_kobo)} />
-              )) : <Empty>Nothing unpaid.</Empty>}
-            </Card>
-            <Card title="Promos used">
-              {(sales?.promo_uses || []).length ? sales.promo_uses.map((p: any) => (
-                <Row key={p.id} title={p.promo || 'Promo'} sub={`${p.host || 'Online'}, ${dateLabel(p.created_at)}`} right={kobo(p.amount_kobo)} />
-              )) : <Empty>No promo uses yet.</Empty>}
-            </Card>
-            <Card title="Discounts given">
-              {(sales?.discounts || []).length ? sales.discounts.map((d: any) => (
-                <Row key={d.id} title={d.reference || 'Sale'} sub={`${d.host || 'Host'}, ${d.percent || 0} percent`} right={kobo(d.amount_kobo)} />
-              )) : <Empty>No discounts yet.</Empty>}
-            </Card>
+            {sales?.single_day && (
+              <div className="grid gap-4 lg:grid-cols-2">
+                <Card title="Shifts" hint="Shifts recorded on this day.">
+                  {(sales?.day_shifts || []).length ? sales.day_shifts.map((s: any) => (
+                    <Row
+                      key={s.id}
+                      title={`${s.host || 'Host'} ${s.kind || ''}`}
+                      sub={`${dateLabel(s.started_at)} to ${dateLabel(s.ended_at)}. ${s.note || ''}`}
+                      right={`${kobo(s.amount_kobo)}${s.mismatch_kobo ? `, ${kobo(s.mismatch_kobo)} difference` : ''}`}
+                    />
+                  )) : <Empty>No shifts recorded for this day.</Empty>}
+                </Card>
+                <Card title="Daily close" hint="The closing host checks the whole day bank by bank.">
+                  {(sales?.day_closes || []).length ? sales.day_closes.map((d: any) => (
+                    <Row key={d.id} title={dateLabel(d.started_at)} sub={`Closed by ${d.host || 'host'}. ${d.note || ''}`} right={kobo(d.amount_kobo)} />
+                  )) : <Empty>No daily close for this day.</Empty>}
+                </Card>
+              </div>
+            )}
+
+            <div className="grid gap-4 lg:grid-cols-3">
+              <Card title="Unpaid walk-ins">
+                {(groups.unpaid_walkins?.rows || []).length ? groups.unpaid_walkins.rows.map((o: any) => (
+                  <Row key={o.id} title={`${o.customer}, ${o.unit_no}`} sub={dateLabel(o.started_at)} right={o.tag} />
+                )) : <Empty>Nothing unpaid.</Empty>}
+              </Card>
+              <Card title="Promos used">
+                {(sales?.promo_uses || []).length ? sales.promo_uses.map((p: any) => (
+                  <Row key={p.id} title={p.promo || 'Promo'} sub={`${p.host || 'Online'}, ${dateLabel(p.created_at)}`} right={kobo(p.amount_kobo)} />
+                )) : <Empty>No promo uses yet.</Empty>}
+              </Card>
+              <Card title="Discounts given">
+                {(sales?.discounts || []).length ? sales.discounts.map((d: any) => (
+                  <Row key={d.id} title={d.reference || 'Sale'} sub={`${d.host || 'Host'}, ${d.percent || 0} percent`} right={kobo(d.amount_kobo)} />
+                )) : <Empty>No discounts yet.</Empty>}
+              </Card>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {!loading && tab === 'expenses' && (
         <div className="mt-5 space-y-5">

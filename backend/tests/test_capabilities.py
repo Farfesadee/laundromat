@@ -234,7 +234,7 @@ def test_counter_sale_attaches_drinks_and_takes_payment():
     )
     assert created.status_code == 200, created.text
     body = created.json()
-    assert body["total"] == wash["unit_price"] + drink["unit_price"] * 2
+    assert body["total"] == round((wash["unit_price"] + drink["unit_price"] * 2) * 1.025)
 
     detail = c.get(f"/api/v1/orders/{body['id']}", headers=sh).json()
     names = {item["name"]: item["qty"] for item in detail["items"]}
@@ -306,7 +306,7 @@ def test_admin_delete_archives_sold_products_and_removes_unused_ones():
         headers=h,
     )
     assert order.status_code == 200, order.text
-    assert order.json()["total"] == 246800
+    assert order.json()["total"] == 252970
     oid = order.json()["id"]
 
     owner_denied = c.delete(f"/api/v1/admin/services/{sold_id}", headers=h)
@@ -369,7 +369,7 @@ def test_customer_cannot_discount_or_skip_payment_on_a_store_order():
     created = c.post("/api/v1/orders", json=payload, headers=h)
     assert created.status_code == 200, created.text
     body = created.json()
-    assert body["total"] == item["unit_price"]
+    assert body["total"] == round(item["unit_price"] * 1.025)
     assert body["status"] == "pending_payment"
     assert body["payment_required"] is True
 

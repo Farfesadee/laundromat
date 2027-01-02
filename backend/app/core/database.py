@@ -35,6 +35,7 @@ _ORDER_COLUMNS = {
     "loyalty_kobo": "BIGINT DEFAULT 0",
     "promo_kobo": "BIGINT DEFAULT 0",
     "promo_id": "VARCHAR",
+    "fee_kobo": "BIGINT DEFAULT 0",
 }
 
 _SERVICE_COLUMNS = {

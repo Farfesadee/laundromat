@@ -101,7 +101,9 @@ def test_loyalty_then_promo_and_stock_deduction():
     assert body["loyalty_kobo"] == 400000
     assert body["promo_kobo"] > 0
     assert body["promo_name"] == "Launch offer"
-    assert body["total"] == body["subtotal"] - body["loyalty_kobo"] - body["promo_kobo"] - body["discount"]
+    base = body["subtotal"] - body["loyalty_kobo"] - body["promo_kobo"] - body["discount"]
+    assert body["fee_kobo"] == round(base * 0.025)
+    assert body["total"] == base + body["fee_kobo"]
 
     sales = c.get("/api/v1/owner/sales", headers=owner)
     assert sales.status_code == 200, sales.text

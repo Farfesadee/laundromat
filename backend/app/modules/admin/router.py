@@ -8,7 +8,7 @@ duplicated: the console calls those endpoints with the same admin token.
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -25,6 +25,7 @@ from app.core.capabilities import (
     set_capabilities,
 )
 from app.core.config import settings
+from app.core import reporting as rep
 from app.core.constants import (
     DEFAULTS,
     MACHINE_KINDS,
@@ -145,6 +146,8 @@ def _paid_for(db: Session, oid: str) -> int:
 def _order_row(db: Session, o: Order, c: Customer | None = None) -> dict:
     c = c or db.query(Customer).get(o.customer_id)
     paid = _paid_for(db, o.id)
+    units = db.query(WashUnit).filter(WashUnit.order_id == o.id).all()
+    balance = 0 if o.status in ("cancelled", "expired") else max(0, int(o.total) - paid)
     return {
         "id": o.id,
         "order_no": o.order_no,
@@ -153,16 +156,31 @@ def _order_row(db: Session, o: Order, c: Customer | None = None) -> dict:
         "phone": c.phone if c else "",
         "email": c.email if c else "",
         "type": o.type,
+        "tag": rep.wash_tag(o),
         "channel": o.channel,
+        "channel_label": rep.channel_label(o),
         "status": o.status,
+        "display_status": rep.display_status(o, units),
         "payment_status": o.payment_status,
         "total": o.total,
+        "fee_kobo": int(o.fee_kobo or 0),
         "paid": paid,
-        "balance": max(0, int(o.total) - paid),
-        "units": db.query(WashUnit).filter(WashUnit.order_id == o.id).count(),
+        "balance": balance,
+        "units": len(units),
         "created_at": o.created_at,
+        "paid_at": _paid_at_for(db, o.id),
         "checked_in_at": o.checked_in_at,
     }
+
+
+def _paid_at_for(db: Session, oid: str):
+    pay = (
+        db.query(Payment)
+        .filter(Payment.order_id == oid, Payment.kind == "payment", Payment.status == "confirmed")
+        .order_by(Payment.paid_at.desc())
+        .first()
+    )
+    return (pay.paid_at or pay.created_at) if pay else None
 
 
 def _machine_label(db: Session, mid: str | None) -> str:
@@ -180,35 +198,55 @@ def _machine_label(db: Session, mid: str | None) -> str:
 @router.get("/overview")
 def overview(db: Session = Depends(get_db), _p: dict = Admin):
     day = _day(db)
-    today_orders = (
-        db.query(Order).filter(Order.operating_day_id == day.id).all() if day else []
+    today = rep.local_today()
+    start, end = rep.day_bounds_utc(today)
+    all_orders = db.query(Order).all()
+    orders_by_id = {o.id: o for o in all_orders}
+    units_by_order: dict[str, list] = {}
+    for u in db.query(WashUnit).all():
+        units_by_order.setdefault(u.order_id, []).append(u)
+
+    # Only payments actually received today (local store date).
+    confirmed = (
+        db.query(Payment)
+        .filter(Payment.status == "confirmed", Payment.paid_at >= start, Payment.paid_at < end)
+        .all()
     )
-    order_ids = [o.id for o in today_orders]
-    payments_today = (
-        db.query(Payment).filter(Payment.order_id.in_(order_ids)).all() if order_ids else []
-    )
-    confirmed = [p for p in payments_today if p.status == "confirmed"]
-    collected = sum(p.amount if p.kind == "payment" else -p.amount for p in confirmed)
-    expected = sum(o.total for o in today_orders if o.status != "cancelled")
+    collected = sum(int(p.amount or 0) * (1 if p.kind == "payment" else -1) for p in confirmed)
+    expected = sum(int(o.total or 0) for o in all_orders if o.status != "cancelled")
     paid_by_order = Counter()
-    for p in confirmed:
-        paid_by_order[p.order_id] += p.amount if p.kind == "payment" else -p.amount
+    for pay in db.query(Payment).filter(Payment.status == "confirmed").all():
+        paid_by_order[pay.order_id] += int(pay.amount or 0) * (1 if pay.kind == "payment" else -1)
+    # Outstanding is only for washes staff have started and not been paid for.
     outstanding = sum(
-        max(0, int(o.total) - paid_by_order.get(o.id, 0))
-        for o in today_orders
+        max(0, int(o.total or 0) - paid_by_order.get(o.id, 0))
+        for o in all_orders
         if o.status not in ("cancelled", "expired")
+        and o.payment_status != "paid"
+        and any(rep.is_started(u) for u in units_by_order.get(o.id, []))
     )
     by_method: Counter = Counter()
     for p in confirmed:
-        by_method[p.method] += p.amount if p.kind == "payment" else -p.amount
+        by_method[p.method] += int(p.amount or 0) * (1 if p.kind == "payment" else -1)
 
-    live_units = (
+    # Today's queue starts fresh each day; missed washes only return on requeue.
+    today_queue = (
         db.query(WashUnit)
-        .filter(WashUnit.status.notin_(("collected", "cancelled", "skipped")))
+        .filter(
+            WashUnit.status.in_(("queued", "grace")),
+            WashUnit.created_at >= start,
+            WashUnit.created_at < end,
+        )
         .order_by(WashUnit.queue_seq)
-        .limit(30)
         .all()
     )
+    ongoing_units = (
+        db.query(WashUnit)
+        .filter(WashUnit.status.in_(rep.ONGOING_STATUSES))
+        .order_by(WashUnit.queue_seq)
+        .all()
+    )
+    live_units = ongoing_units + today_queue
     live_queue = []
     for u in live_units:
         o = db.query(Order).get(u.order_id)
@@ -219,6 +257,7 @@ def overview(db: Session = Depends(get_db), _p: dict = Admin):
                 "unit_no": u.unit_no,
                 "customer": _name(c),
                 "status": u.status,
+                "tag": rep.wash_tag(o) if o else "SS",
                 "queue_seq": u.queue_seq,
                 "est_start": u.est_wash_start,
                 "est_ready": u.est_ready_at,
@@ -275,9 +314,16 @@ def overview(db: Session = Depends(get_db), _p: dict = Admin):
         for n in notifications
     ]
 
-    start = _naive_utc_now().replace(hour=0, minute=0, second=0, microsecond=0)
-    new_customers = db.query(Customer).filter(Customer.created_at >= start).count()
+    new_customers = db.query(Customer).filter(Customer.created_at >= start, Customer.created_at < end).count()
     active_staff = db.query(User).filter(User.is_active == True).count()  # noqa: E712
+
+    # Today's paid orders and today's walk-ins only.
+    orders_today = [
+        o for o in all_orders
+        if o.created_at and start <= o.created_at < end
+        and (o.payment_status == "paid" or rep.channel_label(o) == "Walk-in")
+    ]
+    washes_today = sum(1 for u in db.query(WashUnit).all() if rep.wash_started_on(u, today))
 
     alerts = []
     for m in machines:
@@ -289,23 +335,15 @@ def overview(db: Session = Depends(get_db), _p: dict = Admin):
                     "detail": "Open the floor view to log a note or return it to service.",
                 }
             )
-    for u in live_units:
-        if u.status == "grace":
+    # Awaiting-payment alerts are ONLY for started washes that have not been paid.
+    for u in ongoing_units:
+        o = orders_by_id.get(u.order_id)
+        if o and o.payment_status != "paid" and o.status not in ("cancelled", "expired"):
             alerts.append(
                 {
                     "tone": "warn",
-                    "title": f"{u.unit_no} is in grace",
-                    "detail": "The customer has not checked in yet.",
-                }
-            )
-    stale_cutoff = _naive_utc_now() - timedelta(minutes=15)
-    for o in today_orders:
-        if o.status == "pending_payment" and o.created_at and o.created_at < stale_cutoff:
-            alerts.append(
-                {
-                    "tone": "warn",
-                    "title": f"Order #{o.order_no} is awaiting payment",
-                    "detail": "It has been waiting for more than 15 minutes.",
+                    "title": f"{u.unit_no} is awaiting payment",
+                    "detail": "This wash was started by staff and has not been paid for.",
                 }
             )
 
@@ -313,7 +351,7 @@ def overview(db: Session = Depends(get_db), _p: dict = Admin):
         "server_time": datetime.now(timezone.utc),
         "store": {
             "name": "LAUNDROMAT",
-            "date": day.date if day else _local_today(),
+            "date": today.isoformat(),
             "status": day.status if day else "open",
             "accepting_bookings": bool(day.accepting_bookings if day else True),
             "dropoff_open": bool(day.dropoff_open if day else True),
@@ -325,14 +363,13 @@ def overview(db: Session = Depends(get_db), _p: dict = Admin):
             "collected_kobo": collected,
             "expected_kobo": expected,
             "outstanding_kobo": outstanding,
-            "orders_today": len(today_orders),
-            "active_orders": sum(
-                1 for o in today_orders if o.status not in ("collected", "cancelled", "expired")
-            ),
+            "orders_today": len(orders_today),
+            "active_orders": sum(1 for u in ongoing_units),
             "customers_total": db.query(Customer).count(),
             "new_customers_today": new_customers,
             "active_staff": active_staff,
-            "queue_units": len(live_units),
+            "queue_units": len(today_queue),
+            "washes_today": washes_today,
             "washers_available": sum(
                 1 for m in machines if m.kind == "washer" and m.status == "available"
             ),
@@ -341,7 +378,9 @@ def overview(db: Session = Depends(get_db), _p: dict = Admin):
             ),
         },
         "payments_by_method": dict(by_method),
-        "order_statuses": dict(Counter(o.status for o in today_orders)),
+        "order_statuses": dict(Counter(rep.display_status(o, units_by_order.get(o.id, [])) for o in orders_today)),
+        "washes_right_now": rep.wash_groups(db),
+        "who_is_washing": [row for row in live_queue if row["status"] in rep.ONGOING_STATUSES],
         "live_queue": live_queue,
         "machines": machine_rows,
         "recent_orders": recent_orders,
@@ -355,7 +394,10 @@ def overview(db: Session = Depends(get_db), _p: dict = Admin):
 def list_orders(
     q: str = "",
     status: str = "",
-    limit: int = Query(100, ge=1, le=250),
+    tag: str = "",
+    from_date: str = Query("", alias="from"),
+    to_date: str = Query("", alias="to"),
+    limit: int = Query(250, ge=1, le=500),
     db: Session = Depends(get_db),
     _p: dict = Admin,
 ):
@@ -375,7 +417,26 @@ def list_orders(
             filters.append(Order.order_no == int(q.strip()))
         query = query.filter(or_(*filters))
     rows = query.order_by(Order.created_at.desc()).limit(limit).all()
-    return [_order_row(db, o, c) for o, c in rows]
+    out = [_order_row(db, o, c) for o, c in rows]
+    if status in rep.DISPLAY_STATUSES:
+        out = [r for r in out if r["display_status"] == status]
+    if tag.upper() in ("SS", "DO", "OTHER"):
+        out = [r for r in out if r["tag"] == tag.upper()]
+    if from_date or to_date:
+        try:
+            fd = date.fromisoformat(from_date) if from_date else date.min
+            td = date.fromisoformat(to_date) if to_date else date.max
+            start, _ = rep.day_bounds_utc(fd)
+            _, end = rep.day_bounds_utc(td)
+            out = [
+                r for r in out
+                if r["created_at"] and start <= (
+                    r["created_at"].replace(tzinfo=None) if r["created_at"].tzinfo else r["created_at"]
+                ) < end
+            ]
+        except ValueError:
+            pass
+    return out
 
 
 @router.get("/orders/{oid}")

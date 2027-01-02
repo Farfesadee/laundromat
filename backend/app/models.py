@@ -142,6 +142,7 @@ class Order(Base):
     loyalty_kobo = Column(BigInteger, default=0)
     promo_kobo = Column(BigInteger, default=0)
     promo_id = Column(String, nullable=True)
+    fee_kobo = Column(BigInteger, default=0)
     total = Column(BigInteger, default=0)
     payment_status = Column(String, default="unpaid")
     checked_in_at = Column(DateTime, nullable=True)

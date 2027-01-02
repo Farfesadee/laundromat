@@ -75,6 +75,7 @@ def my_orders(p: dict = Depends(get_current_principal), db: Session = Depends(ge
             "status": o.status,
             "payment_status": o.payment_status,
             "total": o.total,
+            "fee_kobo": int(o.fee_kobo or 0),
             "created_at": o.created_at,
             "paid_at": paid_at,
             "units": [
@@ -131,6 +132,7 @@ def requeue_missed(wid: str, p: dict = Depends(get_current_principal), db: Sessi
     mx = db.query(func.max(WashUnit.queue_seq)).scalar() or 0
     before = {"status": u.status, "seq": u.queue_seq}
     u.status = "queued"
+    u.created_at = now
     u.missed_at = None
     u.grace_started_at = None
     u.grace_expires_at = None

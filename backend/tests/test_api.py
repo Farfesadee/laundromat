@@ -94,4 +94,5 @@ def test_multiple_wash_packages_in_one_order():
     })
     assert r.status_code == 200, r.text
     assert r.json()["queue_units"] == 13
-    assert r.json()["total"] == 4710000
+    assert r.json()["fee_kobo"] == 117750
+    assert r.json()["total"] == 4827750

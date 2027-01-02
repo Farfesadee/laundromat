@@ -278,6 +278,8 @@ export default function StorePage() {
     () => lines.reduce((sum, line) => sum + line.unit_price * line.qty, 0),
     [lines],
   );
+  const fee = Math.round(total * 0.025);
+  const grandTotal = total + fee;
   const itemCount = useMemo(
     () => lines.reduce((sum, line) => sum + line.qty, 0),
     [lines],
@@ -722,9 +724,13 @@ export default function StorePage() {
                     <span className="text-muted">Subtotal</span>
                     <span className="font-semibold tabular-nums text-ink">{kobo(total)}</span>
                   </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted">Transaction charge (2.5%)</span>
+                    <span className="tabular-nums text-ink">{kobo(fee)}</span>
+                  </div>
                   <div className="mt-1 flex items-center justify-between gap-2 text-base">
                     <span className="font-semibold text-ink">Total</span>
-                    <span className="font-semibold tabular-nums text-ink">{kobo(total)}</span>
+                    <span className="font-semibold tabular-nums text-ink">{kobo(grandTotal)}</span>
                   </div>
                 </div>
 
@@ -915,7 +921,7 @@ export default function StorePage() {
                     >
                       {busy
                         ? 'Placing order...'
-                        : `Pay ${kobo(total)} with ${method === 'monnify' ? 'Monnify' : 'Paystack'}`}
+                        : `Pay ${kobo(grandTotal)} with ${method === 'monnify' ? 'Monnify' : 'Paystack'}`}
                     </button>
                     {paymentsOnline && (
                       <p className="text-center text-[11px] leading-5 text-muted">

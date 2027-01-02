@@ -21,6 +21,7 @@ from app.core.constants import MAX_STORE_ITEM_QTY, WASH_SERVICE_KINDS
 from app.core.database import get_db
 from app.core.deps import require_role, require_capability, get_current_principal, audit
 from app.core import security as sec
+from app.core import reporting as rep
 from app.models import (
     Customer,
     DiscountUse,
@@ -484,11 +485,13 @@ def create_order(body: dict, db: Session = Depends(get_db), p: dict = Depends(ge
     status = "booked" if channel != "online" else "pending_payment"
     if role != "customer" and body.get("paid") is True:
         status = "booked"
+    payable_base = max(0, subtotal - loyalty_kobo - promo_kobo - discount)
+    fee = rep.transaction_fee_kobo(payable_base)
     o = Order(order_no=no, customer_id=c.id, operating_day_id=day.id, type=otype, channel=channel,
               status=status, subtotal=subtotal, discount=discount,
               loyalty_washes=loyalty_washes, loyalty_kobo=loyalty_kobo,
               promo_kobo=promo_kobo, promo_id=promo.id if promo else None,
-              total=subtotal - loyalty_kobo - promo_kobo - discount,
+              fee_kobo=fee, total=payable_base + fee,
               payment_status="unpaid",
               created_by_user_id=p.get("sub", ""), idempotency_key=idempotency_key)
     db.add(o); db.flush()
@@ -517,7 +520,8 @@ def create_order(body: dict, db: Session = Depends(get_db), p: dict = Depends(ge
     if status == "booked":
         recompute(db)
     return {"id": o.id, "order_no": no, "status": o.status, "total": o.total,
-            "subtotal": o.subtotal, "loyalty_washes": loyalty_washes,
+            "subtotal": o.subtotal, "fee_kobo": fee,
+            "loyalty_washes": loyalty_washes,
             "loyalty_kobo": loyalty_kobo, "promo_kobo": promo_kobo,
             "promo_name": promo.name if promo else "", "discount": discount,
             "payment_required": status == "pending_payment", "queue_units": washes_n}
@@ -538,7 +542,8 @@ def get_order(oid: str, db: Session = Depends(get_db), _p: dict = Depends(get_cu
     )
     pays = db.query(Payment).filter(Payment.order_id == oid).all()
     return {"id": o.id, "order_no": o.order_no, "status": o.status, "total": o.total,
-            "subtotal": o.subtotal, "loyalty_washes": int(o.loyalty_washes or 0),
+            "subtotal": o.subtotal, "fee_kobo": int(o.fee_kobo or 0),
+            "loyalty_washes": int(o.loyalty_washes or 0),
             "loyalty_kobo": int(o.loyalty_kobo or 0), "promo_kobo": int(o.promo_kobo or 0),
             "promo_id": o.promo_id or "", "discount": int(o.discount or 0),
             "payment_status": o.payment_status,

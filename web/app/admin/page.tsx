@@ -42,14 +42,11 @@ const TABS: { id: Tab; label: string; Icon: typeof ChartIcon; hint: string }[] =
 ];
 
 const ORDER_STATUSES = [
-  'pending_payment',
-  'booked',
-  'checked_in',
-  'in_progress',
-  'ready',
-  'collected',
-  'cancelled',
-  'expired',
+  'Possible wash',
+  'Ongoing',
+  'Completed',
+  'Missed',
+  'Cancelled',
 ];
 
 function dateTime(value: string | null | undefined) {
@@ -87,6 +84,9 @@ export default function AdminPage() {
 
   const [orderQuery, setOrderQuery] = useState('');
   const [orderStatus, setOrderStatus] = useState('');
+  const [orderTag, setOrderTag] = useState('');
+  const [orderFrom, setOrderFrom] = useState('');
+  const [orderTo, setOrderTo] = useState('');
   const [customerQuery, setCustomerQuery] = useState('');
   const [paymentQuery, setPaymentQuery] = useState('');
   const [paymentKind, setPaymentKind] = useState('');
@@ -116,7 +116,13 @@ export default function AdminPage() {
       if (target === 'overview' || target === 'floor') {
         setOverview(await api.get<any>('/admin/overview', t));
       } else if (target === 'orders') {
-        setOrders(await api.get<any[]>(`/admin/orders?limit=150${query ? `&q=${encodeURIComponent(query)}` : ''}`, t));
+        const params = new URLSearchParams({ limit: '250' });
+        if (query) params.set('q', query);
+        if (orderStatus) params.set('status', orderStatus);
+        if (orderTag) params.set('tag', orderTag);
+        if (orderFrom) params.set('from', orderFrom);
+        if (orderTo) params.set('to', orderTo);
+        setOrders(await api.get<any[]>(`/admin/orders?${params.toString()}`, t));
       } else if (target === 'customers') {
         setCustomers(
           await api.get<any[]>(`/admin/customers?limit=150${query ? `&q=${encodeURIComponent(query)}` : ''}`, t),
@@ -157,7 +163,8 @@ export default function AdminPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderStatus, orderTag, orderFrom, orderTo]);
 
   useEffect(() => {
     if (!allowed) return;
@@ -344,6 +351,12 @@ export default function AdminPage() {
               setQuery={setOrderQuery}
               status={orderStatus}
               setStatus={setOrderStatus}
+              tag={orderTag}
+              setTag={setOrderTag}
+              fromDate={orderFrom}
+              setFromDate={setOrderFrom}
+              toDate={orderTo}
+              setToDate={setOrderTo}
               onSearch={() => loadTab('orders', orderQuery)}
               onOpen={openOrder}
             />
@@ -582,16 +595,16 @@ function OverviewTab({ data, onOpenOrder }: { data: any; onOpenOrder: (id: strin
   if (!data) return <Empty title="No overview yet" sub="Refresh to load the business snapshot." />;
   const stats = data.stats || {};
   const alerts = data.alerts || [];
-  const queue = (data.live_queue || []).slice(0, 6);
+  const queue = (data.who_is_washing || []).slice(0, 6);
   const machines = data.machines || [];
   const methods = Object.entries(data.payments_by_method || {});
   return (
     <div className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Collected today" value={kobo(stats.collected_kobo)} hint="Confirmed payments, net of refunds" tone="aqua" />
-        <Stat label="Outstanding" value={kobo(stats.outstanding_kobo)} hint="Still to collect on open orders" tone="amber" />
-        <Stat label="Orders today" value={stats.orders_today ?? 0} hint={`${stats.active_orders ?? 0} still active`} />
-        <Stat label="Queue" value={stats.queue_units ?? 0} hint={`${stats.washers_available ?? 0} washers free`} tone="rose" />
+        <Stat label="Collected today" value={kobo(stats.collected_kobo)} hint="Payments received today" tone="aqua" />
+        <Stat label="Outstanding" value={kobo(stats.outstanding_kobo)} hint="Started washes not yet paid" tone="amber" />
+        <Stat label="Orders today" value={stats.orders_today ?? 0} hint="Paid orders and walk-ins today" />
+        <Stat label="Queue" value={stats.queue_units ?? 0} hint={`Today's queue · ${stats.washers_available ?? 0} washers free`} tone="rose" />
       </div>
 
       {alerts.length > 0 && (
@@ -1021,6 +1034,12 @@ function OrdersTab({
   setQuery,
   status,
   setStatus,
+  tag,
+  setTag,
+  fromDate,
+  setFromDate,
+  toDate,
+  setToDate,
   onSearch,
   onOpen,
 }: {
@@ -1029,16 +1048,22 @@ function OrdersTab({
   setQuery: (value: string) => void;
   status: string;
   setStatus: (value: string) => void;
+  tag: string;
+  setTag: (value: string) => void;
+  fromDate: string;
+  setFromDate: (value: string) => void;
+  toDate: string;
+  setToDate: (value: string) => void;
   onSearch: () => void;
   onOpen: (id: string) => void;
 }) {
   const shown = useMemo(
-    () => rows.filter((row) => !status || row.status === status),
+    () => rows.filter((row) => !status || row.display_status === status),
     [rows, status],
   );
   return (
     <div className="space-y-4">
-      <div className="card">
+      <div className="card space-y-2">
         <div className="flex flex-col gap-2 sm:flex-row">
           <div className="relative flex-1">
             <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
@@ -1050,13 +1075,29 @@ function OrdersTab({
               placeholder="Search order number, name, phone, or email"
             />
           </div>
-          <select className="input sm:w-52" value={status} onChange={(event) => setStatus(event.target.value)}>
+          <select className="input sm:w-48" value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="">All statuses</option>
             {ORDER_STATUSES.map((item) => (
-              <option key={item} value={item}>{item.replaceAll('_', ' ')}</option>
+              <option key={item} value={item}>{item}</option>
             ))}
           </select>
+          <select className="input sm:w-36" value={tag} onChange={(event) => setTag(event.target.value)}>
+            <option value="">All types</option>
+            <option value="SS">SS (Self-service)</option>
+            <option value="DO">DO (Drop-off)</option>
+          </select>
           <button className="btn" onClick={onSearch}>Search</button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span>From</span>
+          <input type="date" className="input !w-40 !py-2 !text-xs" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+          <span>To</span>
+          <input type="date" className="input !w-40 !py-2 !text-xs" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          {(fromDate || toDate) && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setFromDate(''); setToDate(''); }}>
+              Back to today
+            </button>
+          )}
         </div>
       </div>
 
@@ -1064,10 +1105,11 @@ function OrdersTab({
         <Empty title="No orders found" sub="Try a different search or status filter." />
       ) : (
         <div className="card !p-0 overflow-x-auto">
-          <table className="table-clean min-w-[860px]">
+          <table className="table-clean min-w-[960px]">
             <thead>
               <tr>
                 <th className="pl-5">Order</th>
+                <th>Type</th>
                 <th>Customer</th>
                 <th>Channel</th>
                 <th>Status</th>
@@ -1081,13 +1123,14 @@ function OrdersTab({
               {shown.map((row) => (
                 <tr key={row.id} className="cursor-pointer hover:bg-accent-soft/40" onClick={() => onOpen(row.id)}>
                   <td className="pl-5 font-semibold text-accent">#{row.order_no}</td>
+                  <td><span className="badge bg-accent-soft text-accent">{row.tag || 'SS'}</span></td>
                   <td>
                     <p className="font-semibold text-ink">{row.customer}</p>
                     <p className="text-xs text-muted">{row.phone || row.email || '-'}</p>
                   </td>
-                  <td className="capitalize text-muted">{row.channel.replaceAll('_', ' ')}</td>
-                  <td><Badge status={row.status} /></td>
-                  <td><Badge status={row.payment_status} /></td>
+                  <td className="text-muted">{row.channel_label || 'Walk-in'}</td>
+                  <td><Badge status={row.display_status}>{row.display_status}</Badge></td>
+                  <td><Badge status={row.payment_status === 'paid' ? 'paid' : 'unpaid'}>{row.payment_status === 'paid' ? 'Paid' : 'Unpaid'}</Badge></td>
                   <td className="text-right font-semibold tabular-nums">{kobo(row.total)}</td>
                   <td className="text-right tabular-nums">{kobo(row.balance)}</td>
                   <td className="text-right pr-5 text-xs text-muted">{dateTime(row.created_at)}</td>
