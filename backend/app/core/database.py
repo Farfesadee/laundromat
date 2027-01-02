@@ -45,6 +45,10 @@ _CUSTOMER_COLUMNS = {
     "marketing_opt_in": "BOOLEAN DEFAULT FALSE",
 }
 
+_WASH_UNIT_COLUMNS = {
+    "missed_at": "TIMESTAMP",
+}
+
 
 def _table_columns(conn, table: str) -> set[str]:
     if url.startswith("sqlite"):
@@ -75,6 +79,10 @@ def _migrate_order_columns() -> None:
         for name, definition in _CUSTOMER_COLUMNS.items():
             if customer_cols and name not in customer_cols:
                 conn.execute(text(f"ALTER TABLE customers ADD COLUMN {name} {definition}"))
+        unit_cols = _table_columns(conn, "wash_units")
+        for name, definition in _WASH_UNIT_COLUMNS.items():
+            if unit_cols and name not in unit_cols:
+                conn.execute(text(f"ALTER TABLE wash_units ADD COLUMN {name} {definition}"))
 
 
 def init_db():

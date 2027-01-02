@@ -22,10 +22,12 @@ export function Chrome({ children }: { children: React.ReactNode }) {
     isSection(pathname, '/admin') || isSection(pathname, '/staff') || isSection(pathname, '/owner');
   const staffLogin = pathname === '/staff/login';
   const internalSurface = internal && !staffLogin;
-  const customerDashboard = isSection(pathname, '/orders');
   const storefront = isSection(pathname, '/store');
   const tvBoard = pathname === '/tv';
-  const showFooter = !internal && !customerDashboard && !storefront && !tvBoard;
+  const showFooter = !internal && !storefront && !tvBoard;
+  const customerHome = Boolean(user && user.role === 'customer');
+  const customerLanding =
+    customerHome && (pathname === '/' || pathname === '/login' || pathname === '/register');
 
   const isOwner = user?.role === 'owner' || user?.role === 'super_admin';
   const internalUser = Boolean(user && INTERNAL_ROLES.includes(user.role || ''));
@@ -38,7 +40,19 @@ export function Chrome({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (returningToDashboard) router.replace(dashboard);
-  }, [returningToDashboard, dashboard, router]);
+    else if (customerLanding) router.replace('/book');
+  }, [returningToDashboard, dashboard, customerLanding, router]);
+
+  if (customerLanding) {
+    return (
+      <main className="grid min-h-screen place-items-center px-5 py-10">
+        <div className="text-center">
+          <p className="eyebrow">Your account</p>
+          <p className="mt-2 text-sm text-muted">Taking you to your bookings.</p>
+        </div>
+      </main>
+    );
+  }
 
   if (returningToDashboard) {
     return (

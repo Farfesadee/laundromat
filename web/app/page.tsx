@@ -41,7 +41,7 @@ const EXTRA_OFFERS = [
     src: '/images/service-essentials.jpg',
     alt: 'A display of detergent sachets, softener, stain remover, bleach, sponges, pegs and laundry bags',
     title: 'Wash essentials',
-    text: 'Detergent, hypo, stain treatment and softener, in case you forgot.',
+    text: 'Detergent, bleach, stain treatment and softener, in case you forgot.',
     tone: 'pale',
   },
 ];

@@ -180,6 +180,7 @@ class WashUnit(Base):
     grace_started_at = Column(DateTime, nullable=True)
     grace_expires_at = Column(DateTime, nullable=True)
     skip_count = Column(Integer, default=0)
+    missed_at = Column(DateTime, nullable=True)
     version = Column(Integer, default=1)
     created_at = Column(DateTime, default=now)
     updated_at = Column(DateTime, default=now, onupdate=now)

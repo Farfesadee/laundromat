@@ -4,11 +4,70 @@ Runs in-process via APScheduler thread when Redis/ARQ is unavailable (local/dev)
 and the same functions are registered as ARQ tasks for production.
 """
 from __future__ import annotations
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, time, timezone, timedelta
 import asyncio
+
+def close_day_and_mark_missed():
+    """After closing time, move uncollected queued/grace units out of the queue as missed."""
+    from app.core.config import settings as _s
+    from app.core.database import SessionLocal
+    from app.core.deps import audit
+    from app.core.hours import hours_for
+    from app.models import Order, WashUnit
+
+    db = SessionLocal()
+    try:
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(_s.STORE_TIMEZONE)
+        except Exception:
+            tz = timezone.utc
+        now_local = datetime.now(tz)
+        hours = hours_for(db, now_local.date())
+        close_local = datetime.combine(
+            now_local.date(), time.fromisoformat(hours["closes_at"]), tzinfo=tz
+        )
+        if now_local < close_local:
+            return {"marked": 0}
+        close_utc_naive = close_local.astimezone(timezone.utc).replace(tzinfo=None)
+        now_utc_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        rows = (
+            db.query(WashUnit)
+            .filter(
+                WashUnit.status.in_(("queued", "grace")),
+                WashUnit.created_at <= close_utc_naive,
+            )
+            .all()
+        )
+        marked = 0
+        for u in rows:
+            o = db.get(Order, u.order_id)
+            if not o or o.payment_status != "paid":
+                continue
+            before = {"status": u.status, "washer_id": u.washer_id, "dryer_id": u.dryer_id}
+            u.status = "missed"
+            u.missed_at = now_utc_naive
+            u.grace_started_at = None
+            u.grace_expires_at = None
+            u.washer_id = None
+            u.dryer_id = None
+            audit(db, "system", "wash.missed", "wash_unit", u.id, before, {"status": "missed"})
+            marked += 1
+        db.commit()
+        if marked:
+            from app.queue.service import recompute
+            recompute(db)
+        return {"marked": marked}
+    finally:
+        db.close()
+
 
 def check_grace_periods():
     """Move units past est start (customer not checked in) into grace; alert on expiry."""
+    try:
+        close_day_and_mark_missed()
+    except Exception:
+        pass
     from app.core.database import SessionLocal
     from app.models import WashUnit, Order, Notification
     db = SessionLocal()

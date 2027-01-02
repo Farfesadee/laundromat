@@ -81,6 +81,7 @@ const badgeTones: Record<string, string> = {
   collected: 'bg-[#eef2f3] text-[#5e7278]',
   cancelled: 'bg-[#f3eeee] text-[#7c5c58]',
   expired: 'bg-[#f3eeee] text-[#7c5c58]',
+  missed: 'bg-[#fdf1dc] text-[#93641f]',
   running: 'bg-accent-soft text-accent',
   available: 'bg-[#e6f6ed] text-[#2f7048]',
   maintenance: 'bg-[#eef2f3] text-[#5e7278]',
