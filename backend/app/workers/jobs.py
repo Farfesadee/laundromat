@@ -27,15 +27,15 @@ def close_day_and_mark_missed():
         close_local = datetime.combine(
             now_local.date(), time.fromisoformat(hours["closes_at"]), tzinfo=tz
         )
-        if now_local < close_local:
-            return {"marked": 0}
-        close_utc_naive = close_local.astimezone(timezone.utc).replace(tzinfo=None)
+        start_today = datetime.combine(now_local.date(), time.min, tzinfo=tz)
+        cutoff_local = close_local if now_local >= close_local else start_today
+        cutoff_utc_naive = cutoff_local.astimezone(timezone.utc).replace(tzinfo=None)
         now_utc_naive = datetime.now(timezone.utc).replace(tzinfo=None)
         rows = (
             db.query(WashUnit)
             .filter(
                 WashUnit.status.in_(("queued", "grace")),
-                WashUnit.created_at <= close_utc_naive,
+                WashUnit.created_at <= cutoff_utc_naive,
             )
             .all()
         )
